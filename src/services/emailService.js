@@ -10,6 +10,12 @@ import nodemailer from 'nodemailer';
 // In-memory outbox for development and automated test inspection
 const devOutbox = [];
 
+const escapeHtml = (value) => String(value ?? '').replace(/[&<>"']/g, (c) => ({
+  '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
+}[c]));
+
+const hasSmtp = () => !!(process.env.SMTP_HOST && process.env.SMTP_USER && process.env.SMTP_PASS);
+
 export const emailService = {
   /**
    * Inspects the current email configuration.
@@ -96,15 +102,19 @@ export const emailService = {
       throw new Error('SMTP connection timed out: unable to reach campus mail server.');
     }
 
-    const configStatus = this.isConfigured();
-    const isProduction = process.env.NODE_ENV === 'production';
+    const isDeployed = process.env.NODE_ENV === 'production' || !!process.env.VERCEL;
 
-    // If strictly in production and no real email provider is configured, fail honestly
-    if (isProduction && (!process.env.SMTP_HOST && !process.env.RESEND_API_KEY)) {
+    // When deployed with no real email provider, fail honestly instead of
+    // pretending the email was sent.
+    if (isDeployed && !hasSmtp() && !process.env.RESEND_API_KEY) {
       throw new Error(
-        'Email delivery service is not configured. Please configure SMTP credentials (SMTP_HOST, SMTP_USER, SMTP_PASS) in .env.'
+        'Email delivery service is not configured. Set RESEND_API_KEY, or SMTP_HOST, SMTP_USER and SMTP_PASS, in the server environment.'
       );
     }
+
+    const safeName = escapeHtml(userName);
+    const safeTo = escapeHtml(to);
+    const safeUrl = escapeHtml(resetUrl);
 
     const subject = '🔐 Password Reset Instructions — LevelNLearn (SRMIST Campus Edition)';
     const textBody = `Hello ${userName},\n\n` +
@@ -126,11 +136,11 @@ export const emailService = {
         <div style="background: rgba(30, 41, 59, 0.7); border: 1px solid rgba(255, 255, 255, 0.08); border-radius: 12px; padding: 24px; margin-bottom: 24px;">
           <h2 style="color: #F8FAFC; font-size: 18px; margin-top: 0; margin-bottom: 12px;">Password Reset Request</h2>
           <p style="color: #CBD5E1; font-size: 14px; line-height: 1.6; margin-bottom: 20px;">
-            Hello <strong>${userName}</strong>, we received a request to reset the password associated with your SRMIST campus account (<code style="background: rgba(255, 255, 255, 0.1); padding: 2px 6px; border-radius: 4px; color: #E9D5FF;">${to}</code>).
+            Hello <strong>${safeName}</strong>, we received a request to reset the password associated with your SRMIST campus account (<code style="background: rgba(255, 255, 255, 0.1); padding: 2px 6px; border-radius: 4px; color: #E9D5FF;">${safeTo}</code>).
           </p>
 
           <div style="text-align: center; margin: 28px 0;">
-            <a href="${resetUrl}" style="background: linear-gradient(135deg, #7C3AED, #A855F7); color: #FFFFFF; padding: 14px 28px; text-decoration: none; border-radius: 10px; font-weight: 700; font-size: 14px; display: inline-block; box-shadow: 0 4px 15px rgba(124, 58, 237, 0.4);">
+            <a href="${safeUrl}" style="background: linear-gradient(135deg, #7C3AED, #A855F7); color: #FFFFFF; padding: 14px 28px; text-decoration: none; border-radius: 10px; font-weight: 700; font-size: 14px; display: inline-block; box-shadow: 0 4px 15px rgba(124, 58, 237, 0.4);">
               Reset My Password
             </a>
           </div>
@@ -139,7 +149,7 @@ export const emailService = {
             If the button doesn't work, copy and paste this link into your browser:
           </p>
           <p style="color: #A855F7; font-size: 12px; word-break: break-all; margin-top: 0;">
-            <a href="${resetUrl}" style="color: #C084FC;">${resetUrl}</a>
+            <a href="${safeUrl}" style="color: #C084FC;">${safeUrl}</a>
           </p>
         </div>
 
@@ -150,8 +160,31 @@ export const emailService = {
       </div>
     `;
 
-    // 1. If SMTP is configured, attempt real SMTP delivery
-    if (process.env.SMTP_HOST && process.env.SMTP_USER && process.env.SMTP_PASS) {
+    // 1. Resend HTTP API
+    if (process.env.RESEND_API_KEY) {
+      const res = await fetch('https://api.resend.com/emails', {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${process.env.RESEND_API_KEY}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          from: process.env.EMAIL_FROM || process.env.SMTP_FROM || 'LevelNLearn <onboarding@resend.dev>',
+          to: [to],
+          subject,
+          text: textBody,
+          html: htmlBody,
+        }),
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        throw new Error(`Resend API error ${res.status}: ${json.message || 'unknown error'}`);
+      }
+      return { success: true, messageId: json.id, deliveryMode: 'resend', to };
+    }
+
+    // 2. SMTP (e.g. Gmail with an app password)
+    if (hasSmtp()) {
       const transporter = nodemailer.createTransport({
         host: process.env.SMTP_HOST,
         port: parseInt(process.env.SMTP_PORT || '587', 10),
@@ -170,18 +203,15 @@ export const emailService = {
         html: htmlBody,
       });
 
-      const result = {
+      return {
         success: true,
         messageId: info.messageId,
         deliveryMode: 'smtp',
         to,
-        resetUrl,
       };
-      devOutbox.push(result);
-      return result;
     }
 
-    // 2. Otherwise in dev/test, deliver to devOutbox and log
+    // 3. Otherwise (local dev/test only), deliver to devOutbox and log
     const messageId = `msg_dev_${Date.now()}_${Math.random().toString(36).substring(2, 9)}`;
     const emailRecord = {
       messageId,

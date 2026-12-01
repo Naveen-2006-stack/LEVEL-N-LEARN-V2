@@ -23,6 +23,38 @@ const MAX_REQUESTS_PER_EMAIL = 3;
 const MAX_REQUESTS_PER_IP = 10;
 const TOKEN_EXPIRY_MS = 60 * 60 * 1000; // 60 minutes
 
+// On Vercel every request can land on a different serverless instance, so the
+// in-memory map and the .data/ disk cache are only a local-dev fallback. The
+// password_reset_tokens table is the source of truth when deployed.
+const IS_DEPLOYED = process.env.NODE_ENV === 'production' || !!process.env.VERCEL;
+
+async function findTokenRecord(tokenHash) {
+  try {
+    const { data: dbToken, error } = await supabase
+      .from('password_reset_tokens')
+      .select('*')
+      .eq('token_hash', tokenHash)
+      .maybeSingle();
+
+    if (!error && dbToken) {
+      const local = resetTokens.get(tokenHash);
+      return {
+        tokenHash: dbToken.token_hash,
+        userId: dbToken.user_id,
+        email: dbToken.email,
+        fullName: local?.fullName,
+        expiresAt: new Date(dbToken.expires_at).getTime(),
+        used: !!dbToken.used || !!local?.used,
+        createdAt: dbToken.created_at,
+        fromDb: true,
+      };
+    }
+  } catch (e) {
+    // Supabase unreachable (offline local dev); fall through to local store
+  }
+  return resetTokens.get(tokenHash) || null;
+}
+
 function saveTokensToDisk() {
   try {
     const dir = path.dirname(TOKENS_CACHE_FILE);
@@ -136,6 +168,13 @@ export const passwordResetService = {
     const expiresAt = Date.now() + TOKEN_EXPIRY_MS;
 
     // Invalidate any existing unused reset tokens for this user
+    try {
+      await supabase
+        .from('password_reset_tokens')
+        .update({ used: true, used_at: new Date().toISOString() })
+        .eq('email', cleanEmail)
+        .eq('used', false);
+    } catch (e) {}
     for (const [hash, record] of resetTokens.entries()) {
       if (record.email === cleanEmail && !record.used) {
         record.used = true;
@@ -157,17 +196,28 @@ export const passwordResetService = {
     resetTokens.set(tokenHash, tokenRecord);
     saveTokensToDisk();
 
-    // Persist token hash to Supabase if table exists
+    // Persist token hash to Supabase (required when deployed, see IS_DEPLOYED)
+    let persistError = null;
     try {
-      await supabase.from('password_reset_tokens').insert([{
+      const { error } = await supabase.from('password_reset_tokens').insert([{
         token_hash: tokenHash,
         user_id: user.id,
         email: cleanEmail,
         expires_at: new Date(expiresAt).toISOString(),
         used: false,
       }]);
+      persistError = error;
     } catch (e) {
-      // Supabase table may not exist yet or be blocked; fallback to resilient disk store
+      persistError = e;
+    }
+    if (persistError) {
+      console.error('[Password Reset] Failed to store reset token:', persistError.message);
+      if (IS_DEPLOYED) {
+        resetTokens.delete(tokenHash);
+        const err = new Error('Could not start password reset. Please try again in a few minutes.');
+        err.statusCode = 500;
+        throw err;
+      }
     }
 
     // Construct full reset URL
@@ -184,16 +234,24 @@ export const passwordResetService = {
       });
     } catch (deliveryErr) {
       // Invalidate the token if email delivery failed
+      console.error('[Password Reset] Email delivery failed:', deliveryErr.message);
       resetTokens.delete(tokenHash);
       saveTokensToDisk();
+      try {
+        await supabase
+          .from('password_reset_tokens')
+          .update({ used: true, used_at: new Date().toISOString() })
+          .eq('token_hash', tokenHash);
+      } catch (e) {}
 
-      const err = new Error(`Email delivery failed: ${deliveryErr.message}`);
+      const err = new Error('Email delivery failed. Please try again later or contact your quiz admin.');
       err.statusCode = 503;
       throw err;
     }
 
-    // In non-production, return devResetUrl so automated Playwright tests can open the link
-    if (process.env.NODE_ENV !== 'production') {
+    // Local dev/tests only: return devResetUrl so Playwright can open the link.
+    // Never when deployed, or anyone could reset anyone's password.
+    if (!IS_DEPLOYED) {
       return {
         ...genericResponse,
         devResetUrl: resetUrl,
@@ -214,30 +272,7 @@ export const passwordResetService = {
     }
 
     const tokenHash = this.hashToken(rawToken);
-    let record = resetTokens.get(tokenHash);
-
-    // If not in local memory, attempt retrieval from Supabase
-    if (!record) {
-      try {
-        const { data: dbToken } = await supabase
-          .from('password_reset_tokens')
-          .select('*')
-          .eq('token_hash', tokenHash)
-          .maybeSingle();
-
-        if (dbToken) {
-          record = {
-            tokenHash: dbToken.token_hash,
-            userId: dbToken.user_id,
-            email: dbToken.email,
-            expiresAt: new Date(dbToken.expires_at).getTime(),
-            used: dbToken.used,
-            createdAt: dbToken.created_at,
-          };
-          resetTokens.set(tokenHash, record);
-        }
-      } catch (e) {}
-    }
+    const record = await findTokenRecord(tokenHash);
 
     if (!record) {
       return { valid: false, error: 'Invalid or unrecognized reset token.' };
@@ -280,7 +315,7 @@ export const passwordResetService = {
     }
 
     const tokenHash = this.hashToken(token);
-    const record = resetTokens.get(tokenHash);
+    const record = await findTokenRecord(tokenHash);
 
     if (!record) {
       const err = new Error('Password reset link is invalid or does not exist.');
@@ -332,15 +367,15 @@ export const passwordResetService = {
         })
         .eq('id', user.id);
 
-      if (dbErr) {
-        if (dbErr.code === '42501') {
-          console.warn(`[Supabase RLS Warning] Users password update blocked by RLS (${dbErr.message}). Operating in resilient disk-backed store mode.`);
-        } else {
-          console.warn(`[Users Database Update Warning] ${dbErr.message}`);
-        }
-      }
+      if (dbErr) throw dbErr;
     } catch (e) {
-      console.warn(`[Users Database Update Exception] ${e.message}`);
+      console.error(`[Password Reset] Failed to save new password: ${e.message}`);
+      // Don't report success when the password was not actually changed
+      if (IS_DEPLOYED) {
+        const err = new Error('Could not save your new password. Please try again.');
+        err.statusCode = 500;
+        throw err;
+      }
     }
 
     // Update in-memory user store and persist to disk
@@ -351,6 +386,7 @@ export const passwordResetService = {
     // Invalidate the reset token (single-use enforcement)
     record.used = true;
     record.usedAt = new Date().toISOString();
+    resetTokens.set(tokenHash, record);
     saveTokensToDisk();
 
     try {
