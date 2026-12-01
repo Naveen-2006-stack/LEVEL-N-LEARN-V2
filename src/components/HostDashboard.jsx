@@ -244,7 +244,7 @@ export function HostDashboard() {
 
   return (
     <AppShell>
-      <div style={{ maxWidth: '1240px', margin: '0 auto', padding: '36px 24px 80px 24px' }}>
+      <div className="page-container" style={{ maxWidth: '1240px', margin: '0 auto', padding: '36px 24px 80px 24px' }}>
         
         {/* WELCOME BANNER & QUICK ACTIONS */}
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '16px', marginBottom: '32px' }}>
@@ -295,7 +295,7 @@ export function HostDashboard() {
               padding: '28px 32px'
             }}
           >
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))', gap: '24px', alignItems: 'center' }}>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(280px, 100%), 1fr))', gap: '24px', alignItems: 'center' }}>
               <div>
                 <div style={{ display: 'inline-flex', alignItems: 'center', gap: '8px', background: 'rgba(124, 58, 237, 0.2)', padding: '6px 14px', borderRadius: '9999px', marginBottom: '12px', border: '1px solid rgba(168, 85, 247, 0.4)' }}>
                   <KeyRound className="w-4 h-4 text-purple-400" />
@@ -311,7 +311,7 @@ export function HostDashboard() {
 
               <div>
                 <form onSubmit={handleJoinQuiz} style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
-                  <div style={{ display: 'flex', gap: '10px', alignItems: 'center' }}>
+                  <div className="pin-join-form" style={{ display: 'flex', gap: '10px', alignItems: 'center' }}>
                     <input
                       ref={joinInputRef}
                       type="text"
@@ -374,7 +374,7 @@ export function HostDashboard() {
         </div>
 
         {/* METRIC STATS ROW */}
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))', gap: '16px', marginBottom: '32px' }}>
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(240px, 100%), 1fr))', gap: '16px', marginBottom: '32px' }}>
           <StatCard
             label="Live Active Rooms"
             value="3 Arenas"
@@ -421,7 +421,7 @@ export function HostDashboard() {
         )}
 
         {/* TWO COLUMN WORKSPACE */}
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(340px, 1fr))', gap: '24px' }}>
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(340px, 100%), 1fr))', gap: '24px' }}>
           
           {/* AI GENERATOR STUDIO */}
           <GlassCard variant="highlight" style={{ border: '1px solid rgba(168, 85, 247, 0.3)' }}>
@@ -538,7 +538,7 @@ export function HostDashboard() {
               </button>
             </div>
 
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '12px', maxHeight: '380px', overflowY: 'auto', paddingRight: '4px' }}>
+            <div className="quiz-list" style={{ display: 'flex', flexDirection: 'column', gap: '12px', maxHeight: '380px', overflowY: 'auto', paddingRight: '4px' }}>
               {quizList.map((quiz) => {
                 const canEdit = isSuperAdmin || !quiz.creator_id || quiz.creator_id === currentUser?.id;
                 return (
@@ -558,7 +558,7 @@ export function HostDashboard() {
                       transition: 'border-color 0.2s',
                     }}
                   >
-                    <div style={{ overflow: 'hidden', minWidth: '180px', flex: 1 }}>
+                    <div style={{ overflow: 'hidden', minWidth: 'min(180px, 100%)', flex: 1 }}>
                       <h3 style={{ fontSize: '14px', fontWeight: '700', color: '#F8FAFC', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
                         {quiz.title}
                       </h3>
@@ -570,7 +570,7 @@ export function HostDashboard() {
                       </div>
                     </div>
 
-                    <div style={{ display: 'flex', gap: '8px', alignItems: 'center', flexShrink: 0 }}>
+                    <div className="quiz-row-actions" style={{ display: 'flex', gap: '8px', alignItems: 'center', flexShrink: 0 }}>
                       {canEdit && (
                         <button
                           id={`edit-quiz-btn-${quiz.id}`}
@@ -614,6 +614,8 @@ export function HostDashboard() {
                         <button
                           type="button"
                           onClick={(e) => handleDeleteQuiz(quiz.id, e)}
+                          className="icon-only"
+                          aria-label="Delete quiz"
                           style={{
                             background: 'rgba(239, 68, 68, 0.1)',
                             border: '1px solid rgba(239, 68, 68, 0.25)',
@@ -644,6 +646,8 @@ export function HostDashboard() {
       {/* FLOATING ACTION BUTTON FOR FEEDBACK */}
       <button
         onClick={() => setIsFeedbackOpen(true)}
+        className="feedback-fab"
+        aria-label="Campus Feedback"
         style={{
           position: 'fixed',
           bottom: '32px',
@@ -664,7 +668,7 @@ export function HostDashboard() {
         }}
       >
         <MessageSquarePlus className="w-4 h-4" />
-        <span>Campus Feedback</span>
+        <span className="feedback-fab-label">Campus Feedback</span>
       </button>
 
       {/* FEEDBACK MODAL */}

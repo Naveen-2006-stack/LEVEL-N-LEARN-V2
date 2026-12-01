@@ -321,12 +321,14 @@ export function ResetPasswordPage() {
                     placeholder="••••••••••••"
                     value={newPassword}
                     onChange={(e) => setNewPassword(e.target.value)}
+                    className="has-toggle"
                     required
                     disabled={isSubmitting}
                     autoFocus
                   />
                   <button
                     type="button"
+                    className="input-toggle-btn"
                     onClick={() => setShowPassword(!showPassword)}
                     style={{
                       background: 'none',
@@ -378,11 +380,13 @@ export function ResetPasswordPage() {
                     placeholder="••••••••••••"
                     value={confirmPassword}
                     onChange={(e) => setConfirmPassword(e.target.value)}
+                    className="has-toggle"
                     required
                     disabled={isSubmitting}
                   />
                   <button
                     type="button"
+                    className="input-toggle-btn"
                     onClick={() => setShowConfirmPassword(!showConfirmPassword)}
                     style={{
                       background: 'none',

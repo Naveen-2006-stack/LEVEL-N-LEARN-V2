@@ -13,7 +13,11 @@ export function ConnectionIndicator({ status = 'CONNECTED', label = null }) {
 
   return (
     <div
+      className="connection-indicator"
+      title={label || (isConnected ? 'Live Sync' : isConnecting ? 'Connecting...' : 'Offline')}
       style={{
+        whiteSpace: 'nowrap',
+        flexShrink: 0,
         display: 'inline-flex',
         alignItems: 'center',
         gap: '6px',
@@ -51,7 +55,9 @@ export function ConnectionIndicator({ status = 'CONNECTED', label = null }) {
           display: 'inline-block',
         }}
       />
-      {label || (isConnected ? 'Live Sync' : isConnecting ? 'Connecting...' : 'Offline')}
+      <span className="connection-label">
+        {label || (isConnected ? 'Live Sync' : isConnecting ? 'Connecting...' : 'Offline')}
+      </span>
     </div>
   );
 }

@@ -325,7 +325,7 @@ export function QuizEditor({ quizId, isOpen, onClose, onQuizSaved, currentUser }
   if (!isOpen) return null;
 
   return (
-    <div className="anti-cheat-blur-overlay" style={{ zIndex: 100, overflowY: 'auto', padding: '24px 16px' }}>
+    <div className="anti-cheat-blur-overlay quiz-editor-overlay" style={{ zIndex: 100, overflowY: 'auto', padding: '24px 16px' }}>
       <motion.div
         initial={{ scale: 0.95, opacity: 0 }}
         animate={{ scale: 1, opacity: 1 }}
@@ -334,6 +334,7 @@ export function QuizEditor({ quizId, isOpen, onClose, onQuizSaved, currentUser }
       >
         <GlassCard 
           variant="highlight" 
+          className="flush quiz-editor-card"
           style={{ 
             border: '1.5px solid rgba(168, 85, 247, 0.45)', 
             boxShadow: '0 0 45px rgba(124, 58, 237, 0.3)',
@@ -345,9 +346,9 @@ export function QuizEditor({ quizId, isOpen, onClose, onQuizSaved, currentUser }
           }}
         >
           {/* HEADER */}
-          <div style={{ padding: '20px 24px', borderBottom: '1px solid rgba(255, 255, 255, 0.1)', display: 'flex', justifyContent: 'space-between', alignItems: 'center', background: 'rgba(15, 23, 42, 0.6)' }}>
+          <div className="quiz-editor-section" style={{ padding: '20px 24px', borderBottom: '1px solid rgba(255, 255, 255, 0.1)', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '12px', background: 'rgba(15, 23, 42, 0.6)' }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-              <div style={{ width: '36px', height: '36px', borderRadius: '10px', background: 'rgba(124, 58, 237, 0.25)', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#C084FC' }}>
+              <div style={{ flexShrink: 0, width: '36px', height: '36px', borderRadius: '10px', background: 'rgba(124, 58, 237, 0.25)', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#C084FC' }}>
                 <Sparkles className="w-5 h-5" />
               </div>
               <div>
@@ -370,7 +371,7 @@ export function QuizEditor({ quizId, isOpen, onClose, onQuizSaved, currentUser }
           </div>
 
           {/* SCROLLABLE BODY */}
-          <div style={{ padding: '24px', overflowY: 'auto', flex: 1, display: 'flex', flexDirection: 'column', gap: '20px' }}>
+          <div className="quiz-editor-section" style={{ padding: '24px', overflowY: 'auto', flex: 1, display: 'flex', flexDirection: 'column', gap: '20px' }}>
             
             {/* ALERTS */}
             {errorMsg && (
@@ -446,8 +447,8 @@ export function QuizEditor({ quizId, isOpen, onClose, onQuizSaved, currentUser }
                 </div>
 
                 {/* QUESTIONS SECTION */}
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: '8px' }}>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '10px', marginTop: '8px' }}>
+                  <div style={{ display: 'flex', alignItems: 'baseline', flexWrap: 'wrap', columnGap: '8px', rowGap: '2px' }}>
                     <h3 style={{ fontSize: '16px', fontWeight: '800', color: '#F8FAFC' }}>
                       Questions ({questions.length})
                     </h3>
@@ -691,7 +692,7 @@ export function QuizEditor({ quizId, isOpen, onClose, onQuizSaved, currentUser }
                       </div>
 
                       {/* 4 OPTIONS GRID */}
-                      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))', gap: '10px' }}>
+                      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(280px, 100%), 1fr))', gap: '10px' }}>
                         {q.options.map((opt, optIdx) => {
                           const isCorrect = q.correct_option === optIdx;
                           return (
@@ -762,7 +763,7 @@ export function QuizEditor({ quizId, isOpen, onClose, onQuizSaved, currentUser }
           </div>
 
           {/* FOOTER ACTIONS */}
-          <div style={{ padding: '16px 24px', borderTop: '1px solid rgba(255, 255, 255, 0.1)', display: 'flex', justifyContent: 'flex-end', gap: '12px', background: 'rgba(15, 23, 42, 0.8)' }}>
+          <div className="quiz-editor-section quiz-editor-footer" style={{ padding: '16px 24px', borderTop: '1px solid rgba(255, 255, 255, 0.1)', display: 'flex', justifyContent: 'flex-end', gap: '12px', background: 'rgba(15, 23, 42, 0.8)' }}>
             <button
               type="button"
               onClick={onClose}

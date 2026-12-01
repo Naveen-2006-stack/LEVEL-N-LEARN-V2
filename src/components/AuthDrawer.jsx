@@ -170,6 +170,7 @@ export function AuthDrawer({ isOpen, onClose, initialTab = 'signin', pendingRoom
             animate={{ x: 0 }}
             exit={{ x: '100%' }}
             transition={{ type: 'spring', damping: 28, stiffness: 240 }}
+            className="auth-drawer-panel"
             style={{
               position: 'fixed',
               top: 0,
