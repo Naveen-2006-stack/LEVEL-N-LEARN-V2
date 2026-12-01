@@ -160,9 +160,24 @@ CREATE INDEX IF NOT EXISTS idx_session_results_session ON public.session_results
 CREATE INDEX IF NOT EXISTS idx_session_results_player ON public.session_results(player_id);
 
 -- -----------------------------------------------------------------------------
--- 8. ROW LEVEL SECURITY (RLS) & ACCESS POLICIES
--- Configures explicit policies for public (anon), authenticated, and service_role.
--- Prevents Error 42501 (new row violates row-level security policy).
+-- 8. FEEDBACK TABLE
+-- -----------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS public.feedback (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    user_email TEXT NOT NULL,
+    message TEXT NOT NULL,
+    status TEXT DEFAULT 'unread',
+    created_at TIMESTAMPTZ NOT NULL DEFAULT timezone('utc', now())
+);
+
+CREATE INDEX IF NOT EXISTS idx_game_sessions_quiz ON public.game_sessions(quiz_id);
+
+-- -----------------------------------------------------------------------------
+-- 9. ROW LEVEL SECURITY & PRIVILEGES
+-- All table access goes through the backend with the service_role key, which
+-- bypasses RLS. The browser's anon key is only used for Supabase Auth and
+-- Realtime broadcast, so anon/authenticated get no table policies or grants.
+-- See supabase/migrations/20261201000000_lock_down_public_tables.sql.
 -- -----------------------------------------------------------------------------
 ALTER TABLE public.users ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.password_reset_tokens ENABLE ROW LEVEL SECURITY;
@@ -170,162 +185,16 @@ ALTER TABLE public.quizzes ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.questions ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.game_sessions ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.session_results ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.feedback ENABLE ROW LEVEL SECURITY;
 
-DO $$ 
-BEGIN
-    -- -------------------------------------------------------------------------
-    -- USERS POLICIES
-    -- -------------------------------------------------------------------------
-    DROP POLICY IF EXISTS "Users can read all" ON public.users;
-    DROP POLICY IF EXISTS "Allow public access users" ON public.users;
-    DROP POLICY IF EXISTS "Allow select users" ON public.users;
-    DROP POLICY IF EXISTS "Allow insert users" ON public.users;
-    DROP POLICY IF EXISTS "Allow update users" ON public.users;
+REVOKE ALL ON ALL TABLES IN SCHEMA public FROM anon, authenticated;
+REVOKE ALL ON ALL SEQUENCES IN SCHEMA public FROM anon, authenticated;
+ALTER DEFAULT PRIVILEGES IN SCHEMA public REVOKE ALL ON TABLES FROM anon, authenticated;
+ALTER DEFAULT PRIVILEGES IN SCHEMA public REVOKE ALL ON SEQUENCES FROM anon, authenticated;
 
-    CREATE POLICY "Allow select users" ON public.users
-        FOR SELECT TO anon, authenticated, service_role
-        USING (true);
-
-    CREATE POLICY "Allow insert users" ON public.users
-        FOR INSERT TO anon, authenticated, service_role
-        WITH CHECK (true);
-
-    CREATE POLICY "Allow update users" ON public.users
-        FOR UPDATE TO anon, authenticated, service_role
-        USING (true)
-        WITH CHECK (true);
-
-    -- -------------------------------------------------------------------------
-    -- PASSWORD RESET TOKENS POLICIES
-    -- -------------------------------------------------------------------------
-    DROP POLICY IF EXISTS "Allow select reset tokens" ON public.password_reset_tokens;
-    DROP POLICY IF EXISTS "Allow insert reset tokens" ON public.password_reset_tokens;
-    DROP POLICY IF EXISTS "Allow update reset tokens" ON public.password_reset_tokens;
-
-    CREATE POLICY "Allow select reset tokens" ON public.password_reset_tokens
-        FOR SELECT TO anon, authenticated, service_role
-        USING (true);
-
-    CREATE POLICY "Allow insert reset tokens" ON public.password_reset_tokens
-        FOR INSERT TO anon, authenticated, service_role
-        WITH CHECK (true);
-
-    CREATE POLICY "Allow update reset tokens" ON public.password_reset_tokens
-        FOR UPDATE TO anon, authenticated, service_role
-        USING (true)
-        WITH CHECK (true);
-
-    -- -------------------------------------------------------------------------
-    -- QUIZZES POLICIES
-    -- -------------------------------------------------------------------------
-    DROP POLICY IF EXISTS "Quizzes are readable by all" ON public.quizzes;
-    DROP POLICY IF EXISTS "Allow public access quizzes" ON public.quizzes;
-    DROP POLICY IF EXISTS "Allow select quizzes" ON public.quizzes;
-    DROP POLICY IF EXISTS "Allow insert quizzes" ON public.quizzes;
-    DROP POLICY IF EXISTS "Allow update quizzes" ON public.quizzes;
-    DROP POLICY IF EXISTS "Allow delete quizzes" ON public.quizzes;
-
-    CREATE POLICY "Allow select quizzes" ON public.quizzes
-        FOR SELECT TO anon, authenticated, service_role
-        USING (true);
-
-    CREATE POLICY "Allow insert quizzes" ON public.quizzes
-        FOR INSERT TO anon, authenticated, service_role
-        WITH CHECK (true);
-
-    CREATE POLICY "Allow update quizzes" ON public.quizzes
-        FOR UPDATE TO anon, authenticated, service_role
-        USING (true)
-        WITH CHECK (true);
-
-    CREATE POLICY "Allow delete quizzes" ON public.quizzes
-        FOR DELETE TO anon, authenticated, service_role
-        USING (true);
-
-    -- -------------------------------------------------------------------------
-    -- QUESTIONS POLICIES
-    -- -------------------------------------------------------------------------
-    DROP POLICY IF EXISTS "Questions are readable by all" ON public.questions;
-    DROP POLICY IF EXISTS "Allow public access questions" ON public.questions;
-    DROP POLICY IF EXISTS "Allow select questions" ON public.questions;
-    DROP POLICY IF EXISTS "Allow insert questions" ON public.questions;
-    DROP POLICY IF EXISTS "Allow update questions" ON public.questions;
-    DROP POLICY IF EXISTS "Allow delete questions" ON public.questions;
-
-    CREATE POLICY "Allow select questions" ON public.questions
-        FOR SELECT TO anon, authenticated, service_role
-        USING (true);
-
-    CREATE POLICY "Allow insert questions" ON public.questions
-        FOR INSERT TO anon, authenticated, service_role
-        WITH CHECK (true);
-
-    CREATE POLICY "Allow update questions" ON public.questions
-        FOR UPDATE TO anon, authenticated, service_role
-        USING (true)
-        WITH CHECK (true);
-
-    CREATE POLICY "Allow delete questions" ON public.questions
-        FOR DELETE TO anon, authenticated, service_role
-        USING (true);
-
-    -- -------------------------------------------------------------------------
-    -- GAME SESSIONS POLICIES
-    -- -------------------------------------------------------------------------
-    DROP POLICY IF EXISTS "Sessions are readable by all" ON public.game_sessions;
-    DROP POLICY IF EXISTS "Allow public access game_sessions" ON public.game_sessions;
-    DROP POLICY IF EXISTS "Allow select game_sessions" ON public.game_sessions;
-    DROP POLICY IF EXISTS "Allow insert game_sessions" ON public.game_sessions;
-    DROP POLICY IF EXISTS "Allow update game_sessions" ON public.game_sessions;
-
-    CREATE POLICY "Allow select game_sessions" ON public.game_sessions
-        FOR SELECT TO anon, authenticated, service_role
-        USING (true);
-
-    CREATE POLICY "Allow insert game_sessions" ON public.game_sessions
-        FOR INSERT TO anon, authenticated, service_role
-        WITH CHECK (true);
-
-    CREATE POLICY "Allow update game_sessions" ON public.game_sessions
-        FOR UPDATE TO anon, authenticated, service_role
-        USING (true)
-        WITH CHECK (true);
-
-    -- -------------------------------------------------------------------------
-    -- SESSION RESULTS POLICIES
-    -- -------------------------------------------------------------------------
-    DROP POLICY IF EXISTS "Session results are readable by all" ON public.session_results;
-    DROP POLICY IF EXISTS "Allow public access session_results" ON public.session_results;
-    DROP POLICY IF EXISTS "Allow select session_results" ON public.session_results;
-    DROP POLICY IF EXISTS "Allow insert session_results" ON public.session_results;
-    DROP POLICY IF EXISTS "Allow update session_results" ON public.session_results;
-
-    CREATE POLICY "Allow select session_results" ON public.session_results
-        FOR SELECT TO anon, authenticated, service_role
-        USING (true);
-
-    CREATE POLICY "Allow insert session_results" ON public.session_results
-        FOR INSERT TO anon, authenticated, service_role
-        WITH CHECK (true);
-
-    CREATE POLICY "Allow update session_results" ON public.session_results
-        FOR UPDATE TO anon, authenticated, service_role
-        USING (true)
-        WITH CHECK (true);
-END $$;
-
--- -----------------------------------------------------------------------------
--- 9. SCHEMA PERMISSIONS
--- Explicit grants for PostgREST Data API exposure.
--- -----------------------------------------------------------------------------
-GRANT USAGE ON SCHEMA public TO anon, authenticated, service_role;
-GRANT ALL ON ALL TABLES IN SCHEMA public TO anon, authenticated, service_role;
-GRANT ALL ON ALL SEQUENCES IN SCHEMA public TO anon, authenticated, service_role;
-GRANT ALL ON ALL ROUTINES IN SCHEMA public TO anon, authenticated, service_role;
-
-ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT ALL ON TABLES TO anon, authenticated, service_role;
-ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT ALL ON SEQUENCES TO anon, authenticated, service_role;
-ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT ALL ON ROUTINES TO anon, authenticated, service_role;
+GRANT USAGE ON SCHEMA public TO service_role;
+GRANT ALL ON ALL TABLES IN SCHEMA public TO service_role;
+GRANT ALL ON ALL SEQUENCES IN SCHEMA public TO service_role;
 
 -- -----------------------------------------------------------------------------
 -- 10. DEFAULT SEED ACCOUNTS (PBKDF2 SHA-512 with 100,000 iterations)
