@@ -52,7 +52,7 @@ function ArenaWrapper() {
 
   return (
     <AppShell>
-      <div style={{ maxWidth: '1100px', margin: '0 auto', padding: '24px 20px 60px 20px' }}>
+      <div className="page-container arena-page" style={{ maxWidth: '1100px', margin: '0 auto', padding: '24px 20px 60px 20px' }}>
         <div
           style={{
             display: 'flex',

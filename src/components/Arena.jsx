@@ -395,13 +395,13 @@ export function Arena({ roomPin }) {
     const playerCount = Object.keys(players).length;
 
     return (
-      <div style={{ maxWidth: '640px', margin: '40px auto 0 auto' }}>
+      <div className="arena-centered-view" style={{ maxWidth: '640px', margin: '40px auto 0 auto' }}>
         <GlassCard variant="highlight" style={{ textAlign: 'center', padding: '40px 32px' }}>
           <Badge variant="purple" icon={Activity} style={{ marginBottom: '16px' }}>
             LIVE LOBBY &bull; WAITING FOR PLAYERS
           </Badge>
 
-          <h1 style={{ fontSize: '32px', fontWeight: '800', color: '#F8FAFC', marginBottom: '8px' }}>
+          <h1 className="arena-title" style={{ fontSize: '32px', fontWeight: '800', color: '#F8FAFC', marginBottom: '8px' }}>
             Waiting for Host to Launch
           </h1>
           <p style={{ color: '#94A3B8', fontSize: '14px', marginBottom: '28px' }}>
@@ -409,6 +409,7 @@ export function Arena({ roomPin }) {
           </p>
 
           <div
+            className="arena-pin-display"
             style={{
               background: 'rgba(15, 23, 42, 0.9)',
               border: '2px solid rgba(56, 189, 248, 0.4)',
@@ -447,10 +448,12 @@ export function Arena({ roomPin }) {
                   display: 'flex',
                   alignItems: 'center',
                   gap: '6px',
+                  maxWidth: '100%',
+                  minWidth: 0,
                 }}
               >
-                <span style={{ width: '8px', height: '8px', borderRadius: '50%', background: '#10B981' }} />
-                {p}
+                <span style={{ width: '8px', height: '8px', borderRadius: '50%', background: '#10B981', flexShrink: 0 }} />
+                <span className="truncate-text">{p}</span>
               </div>
             ))}
           </div>
@@ -472,7 +475,7 @@ export function Arena({ roomPin }) {
                   cursor: playerCount === 0 ? 'not-allowed' : 'pointer',
                 }}
               >
-                <Zap className="w-5 h-5 mr-2" />
+                <Zap className="w-5 h-5 shrink-0" />
                 <span>{playerCount === 0 ? 'Waiting for Players...' : 'Start Arena Competition'}</span>
               </button>
               {playerCount === 0 && (
@@ -494,7 +497,7 @@ export function Arena({ roomPin }) {
   // 4. GAME OVER & RESULTS VIEW
   if (gameState.status === 'completed') {
     return (
-      <div style={{ maxWidth: '720px', margin: '40px auto 0 auto' }}>
+      <div className="arena-centered-view" style={{ maxWidth: '720px', margin: '40px auto 0 auto' }}>
         <GlassCard variant="highlight" style={{ textAlign: 'center', padding: '40px 32px' }}>
           <div
             style={{
@@ -513,7 +516,7 @@ export function Arena({ roomPin }) {
             <Trophy className="w-8 h-8" />
           </div>
 
-          <h1 style={{ fontSize: '32px', fontWeight: '800', color: '#F8FAFC', marginBottom: '8px' }}>
+          <h1 className="arena-title" style={{ fontSize: '32px', fontWeight: '800', color: '#F8FAFC', marginBottom: '8px' }}>
             Arena Match Finished!
           </h1>
           <p style={{ color: '#94A3B8', fontSize: '14px', marginBottom: '32px' }}>
@@ -532,9 +535,11 @@ export function Arena({ roomPin }) {
                   display: 'flex',
                   justifyContent: 'space-between',
                   alignItems: 'center',
+                  gap: '12px',
                 }}
+                className="arena-result-row"
               >
-                <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '12px', minWidth: 0 }}>
                   <div
                     style={{
                       width: '32px',
@@ -547,12 +552,13 @@ export function Arena({ roomPin }) {
                       alignItems: 'center',
                       justifyContent: 'center',
                       fontSize: '14px',
+                      flexShrink: 0,
                     }}
                   >
                     #{idx + 1}
                   </div>
-                  <div>
-                    <div style={{ fontWeight: '800', color: '#F8FAFC', fontSize: '15px' }}>
+                  <div style={{ minWidth: 0 }}>
+                    <div className="truncate-text" title={player.username} style={{ fontWeight: '800', color: '#F8FAFC', fontSize: '15px' }}>
                       {player.username}
                     </div>
                     {player.hasViolation && (
@@ -563,8 +569,8 @@ export function Arena({ roomPin }) {
                   </div>
                 </div>
 
-                <div style={{ textAlign: 'right' }}>
-                  <div style={{ fontSize: '18px', fontWeight: '800', color: '#34D399' }}>
+                <div style={{ textAlign: 'right', flexShrink: 0 }}>
+                  <div style={{ fontSize: '18px', fontWeight: '800', color: '#34D399', whiteSpace: 'nowrap' }}>
                     {player.score} pts
                   </div>
                   <div style={{ fontSize: '12px', color: '#C084FC', fontWeight: '700' }}>
@@ -626,25 +632,26 @@ export function Arena({ roomPin }) {
       </AnimatePresence>
 
       {/* TOP LIVE HUD */}
-      <GlassCard style={{ padding: '16px 24px', marginBottom: '24px', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-        <div style={{ display: 'flex', gap: '24px', alignItems: 'center' }}>
+      <GlassCard className="arena-hud" style={{ padding: '16px 24px', marginBottom: '24px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '12px' }}>
+        <div className="arena-hud-stats" style={{ display: 'flex', gap: '24px', alignItems: 'center', minWidth: 0 }}>
           <div>
             <span style={{ fontSize: '11px', fontWeight: '700', color: '#94A3B8', textTransform: 'uppercase' }}>Score</span>
-            <div style={{ fontSize: '22px', fontWeight: '900', color: '#34D399' }}>{score}</div>
+            <div className="hud-value" style={{ fontSize: '22px', fontWeight: '900', color: '#34D399' }}>{score}</div>
           </div>
           <div>
             <span style={{ fontSize: '11px', fontWeight: '700', color: '#94A3B8', textTransform: 'uppercase' }}>Streak</span>
-            <div style={{ fontSize: '22px', fontWeight: '900', color: '#F59E0B' }}>🔥 {streak}</div>
+            <div className="hud-value" style={{ fontSize: '22px', fontWeight: '900', color: '#F59E0B', whiteSpace: 'nowrap' }}>🔥 {streak}</div>
           </div>
           <div>
             <span style={{ fontSize: '11px', fontWeight: '700', color: '#94A3B8', textTransform: 'uppercase' }}>AP Vault</span>
-            <div style={{ fontSize: '22px', fontWeight: '900', color: '#C084FC' }}>⚡ {ap}</div>
+            <div className="hud-value" style={{ fontSize: '22px', fontWeight: '900', color: '#C084FC', whiteSpace: 'nowrap' }}>⚡ {ap}</div>
           </div>
         </div>
 
         {/* CIRCULAR TIMER */}
-        <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '12px', flexShrink: 0 }}>
           <div
+            className="arena-hud-timer"
             style={{
               position: 'relative',
               width: '56px',
@@ -695,10 +702,10 @@ export function Arena({ roomPin }) {
       )}
 
       {/* MAIN PLAY AREA GRID */}
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(320px, 1fr))', gap: '24px' }}>
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(320px, 100%), 1fr))', gap: '24px' }} className="arena-play-grid">
         
         {/* QUESTION & OPTIONS (LEFT 2 COLS) */}
-        <div style={{ display: 'flex', flexDirection: 'column', gap: '20px' }}>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: '20px', minWidth: 0 }}>
           
           <GlassCard variant="highlight" style={{ border: '1px solid rgba(168, 85, 247, 0.3)' }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '14px' }}>
@@ -710,7 +717,7 @@ export function Arena({ roomPin }) {
               </Badge>
             </div>
 
-            <h2 style={{ fontSize: '22px', fontWeight: '800', color: '#F8FAFC', lineHeight: 1.4 }}>
+            <h2 className="arena-question-title" style={{ fontSize: '22px', fontWeight: '800', color: '#F8FAFC', lineHeight: 1.4, overflowWrap: 'anywhere' }}>
               {currentQuestion?.question_text || 'Synthesizing question from engine...'}
             </h2>
 
@@ -744,7 +751,7 @@ export function Arena({ roomPin }) {
           </GlassCard>
 
           {/* ANSWER OPTIONS GRID */}
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '14px' }}>
+          <div className="arena-options-grid" style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '14px' }}>
             {currentQuestion?.options?.map((option, idx) => {
               const isSelected = selectedOption === idx;
               return (
@@ -788,7 +795,7 @@ export function Arena({ roomPin }) {
                   >
                     {['A', 'B', 'C', 'D'][idx]}
                   </div>
-                  <span>{option}</span>
+                  <span style={{ minWidth: 0, overflowWrap: 'anywhere' }}>{option}</span>
                 </button>
               );
             })}
@@ -836,7 +843,7 @@ export function Arena({ roomPin }) {
               <h3 style={{ fontSize: '15px', fontWeight: '800', color: '#FBBF24', marginBottom: '12px', display: 'flex', alignItems: 'center', gap: '6px' }}>
                 <ShieldAlert className="w-4 h-4" /> Host Control Console
               </h3>
-              <div style={{ display: 'flex', gap: '10px' }}>
+              <div className="arena-host-controls" style={{ display: 'flex', gap: '10px' }}>
                 <button
                   onClick={hostNextQuestion}
                   disabled={timeLeft > 0}
@@ -866,7 +873,7 @@ export function Arena({ roomPin }) {
         {/* LIVE LEADERBOARD SIDEBAR */}
         <div>
           <GlassCard style={{ maxHeight: '540px', overflowY: 'auto' }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '16px', sticky: 0 }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '16px' }}>
               <Trophy className="w-5 h-5 text-yellow-400" />
               <h3 style={{ fontSize: '16px', fontWeight: '800', color: '#F8FAFC' }}>
                 Live Arena Leaderboard
@@ -890,9 +897,10 @@ export function Arena({ roomPin }) {
                       display: 'flex',
                       justifyContent: 'space-between',
                       alignItems: 'center',
+                      gap: '10px',
                     }}
                   >
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '8px', overflow: 'hidden' }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '8px', overflow: 'hidden', minWidth: 0 }}>
                       <span
                         style={{
                           width: '22px',
@@ -910,8 +918,8 @@ export function Arena({ roomPin }) {
                       >
                         {idx + 1}
                       </span>
-                      <div style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                        <div style={{ fontSize: '13px', fontWeight: '700', color: '#F8FAFC' }}>{p.username}</div>
+                      <div style={{ minWidth: 0 }}>
+                        <div className="truncate-text" title={p.username} style={{ fontSize: '13px', fontWeight: '700', color: '#F8FAFC' }}>{p.username}</div>
                         {p.hasViolation && (
                           <span style={{ fontSize: '10px', color: '#EF4444', fontWeight: '700' }}>Flagged</span>
                         )}

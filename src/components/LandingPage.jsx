@@ -80,10 +80,10 @@ export function LandingPage() {
   return (
     <>
       <AppShell onOpenAuth={openAuth}>
-      <div style={{ maxWidth: '1240px', margin: '0 auto', padding: '60px 24px 80px 24px', display: 'flex', flexDirection: 'column', alignItems: 'center' }}>
+      <div className="page-container" style={{ maxWidth: '1240px', margin: '0 auto', padding: '60px 24px 80px 24px', display: 'flex', flexDirection: 'column', alignItems: 'center' }}>
         
         {/* HERO PILL BADGE */}
-        <div style={{ marginBottom: '24px' }}>
+        <div className="hero-badge-wrap" style={{ marginBottom: '24px', maxWidth: '100%' }}>
           <Badge variant="purple" icon={Sparkles} style={{ padding: '8px 18px', fontSize: '13px', boxShadow: '0 0 20px rgba(124, 58, 237, 0.3)' }}>
             PLAY &bull; LEARN &bull; GROW &bull; SRMIST CAMPUS ARENA
           </Badge>
@@ -129,7 +129,7 @@ export function LandingPage() {
               boxShadow: '0 0 35px rgba(124, 58, 237, 0.35)',
             }}
           >
-            <form onSubmit={handleQuickJoinPin} style={{ display: 'flex', gap: '10px', alignItems: 'center' }}>
+            <form onSubmit={handleQuickJoinPin} className="pin-join-form" style={{ display: 'flex', gap: '10px', alignItems: 'center' }}>
               <input
                 ref={pinInputRef}
                 type="text"
@@ -180,7 +180,7 @@ export function LandingPage() {
         </div>
 
         {/* ACTION BUTTONS */}
-        <div style={{ display: 'flex', gap: '16px', flexWrap: 'wrap', justifyContent: 'center', marginBottom: '48px' }}>
+        <div className="hero-cta-row" style={{ display: 'flex', gap: '16px', flexWrap: 'wrap', justifyContent: 'center', marginBottom: '48px' }}>
           {currentUser ? (
             <button
               onClick={() => navigate('/dashboard')}
@@ -213,6 +213,7 @@ export function LandingPage() {
 
         {/* LIVE SOCIAL PROOF CLUSTER */}
         <div
+          className="social-proof-pill"
           style={{
             display: 'inline-flex',
             alignItems: 'center',
@@ -261,7 +262,7 @@ export function LandingPage() {
             </h2>
           </div>
 
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(300px, 1fr))', gap: '24px' }}>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(300px, 100%), 1fr))', gap: '24px', width: '100%' }}>
             
             <GlassCard variant="interactive">
               <div

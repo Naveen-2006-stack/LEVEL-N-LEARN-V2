@@ -71,15 +71,16 @@ export function SuperAdminConsole() {
 
   return (
     <AppShell>
-      <div style={{ maxWidth: '1200px', margin: '0 auto', padding: '36px 24px 80px 24px' }}>
+      <div className="page-container" style={{ maxWidth: '1200px', margin: '0 auto', padding: '36px 24px 80px 24px' }}>
         
         {/* HEADER */}
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '16px', marginBottom: '32px' }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: '14px' }}>
+          <div className="admin-header-title" style={{ display: 'flex', alignItems: 'center', gap: '14px', minWidth: 0 }}>
             <button
               onClick={() => navigate('/dashboard')}
+              aria-label="Back to dashboard"
               className="btn-glass"
-              style={{ padding: '10px 14px', borderRadius: '12px' }}
+              style={{ padding: '10px 14px', borderRadius: '12px', flexShrink: 0 }}
             >
               <ArrowLeft className="w-4 h-4" />
             </button>
@@ -111,7 +112,7 @@ export function SuperAdminConsole() {
         )}
 
         {/* TAB SWITCHER */}
-        <div className="tab-switcher" style={{ gridTemplateColumns: 'repeat(3, 1fr)', maxWidth: '560px', marginBottom: '28px' }}>
+        <div className="tab-switcher admin-tab-switcher" style={{ gridTemplateColumns: 'repeat(3, 1fr)', maxWidth: '560px', marginBottom: '28px' }}>
           <button
             className={`tab-btn ${activeTab === 'overview' ? 'active' : ''}`}
             onClick={() => setActiveTab('overview')}
@@ -134,7 +135,7 @@ export function SuperAdminConsole() {
 
         {/* TAB 1: SYSTEM OVERVIEW */}
         {activeTab === 'overview' && (
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))', gap: '20px' }}>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(280px, 100%), 1fr))', gap: '20px' }}>
             <StatCard
               label="Registered Campus Users"
               value={stats.totalUsers}

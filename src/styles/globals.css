@@ -411,8 +411,281 @@ html, body {
 }
 
 /* Responsive Utilities */
+.show-mobile {
+  display: none !important;
+}
+
 @media (max-width: 768px) {
   .hidden-mobile {
     display: none !important;
+  }
+  .show-mobile {
+    display: inline-flex !important;
+  }
+}
+
+/* ==========================================================================
+   Mobile Layout Layer (phones, ~320-480px)
+   Most components use inline styles, so overrides here use !important and
+   are scoped to small screens only. Desktop rendering is unchanged.
+   ========================================================================== */
+
+/* Flex children that hold inputs/text must be allowed to shrink. */
+.room-pin-input {
+  min-width: 0;
+}
+
+/* Password field with an in-field show/hide toggle */
+.input-input-wrapper .input-toggle-btn {
+  position: absolute;
+  right: 8px;
+  top: 50%;
+  transform: translateY(-50%);
+}
+.input-input-wrapper input.has-toggle {
+  padding-right: 42px;
+}
+
+/* Text that should truncate instead of pushing siblings off-screen */
+.truncate-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+@media (max-width: 768px) {
+  /* Fixed-attachment backgrounds repaint badly / jump on mobile browsers */
+  .bg-retro-grid {
+    background-attachment: scroll;
+  }
+  /* Large blurred orbs widen the layout and cost GPU on phones */
+  .orb {
+    width: 260px !important;
+    height: 260px !important;
+    filter: blur(90px);
+  }
+}
+
+@media (max-width: 640px) {
+  /* --- App shell header --- */
+  .app-header-inner {
+    padding: 10px 16px !important;
+    gap: 8px;
+  }
+  .app-header-brand {
+    gap: 8px !important;
+    min-width: 0;
+  }
+  .app-header-brand .campus-badge {
+    display: none;
+  }
+  .app-header-logo-text {
+    font-size: 18px !important;
+  }
+  .app-header-actions {
+    gap: 8px !important;
+  }
+  .app-header-guest-actions {
+    display: none !important;
+  }
+  .connection-label {
+    display: none;
+  }
+  .connection-indicator {
+    padding: 6px !important;
+  }
+  .app-footer-inner {
+    justify-content: center !important;
+    text-align: center;
+  }
+
+  /* --- Page containers --- */
+  .page-container {
+    padding-left: 16px !important;
+    padding-right: 16px !important;
+    padding-top: 24px !important;
+  }
+
+  /* --- Cards: tighter padding on phones --- */
+  .glass-card:not(.flush),
+  .glass-card-interactive:not(.flush),
+  .glass-card-highlight:not(.flush),
+  .glass-card-solid:not(.flush) {
+    padding: 18px !important;
+    border-radius: var(--radius-lg);
+  }
+
+  /* --- PIN join forms: stack input above button --- */
+  .pin-join-form {
+    flex-direction: column;
+    align-items: stretch !important;
+  }
+  .pin-join-form .room-pin-input {
+    width: 100%;
+    font-size: 18px !important;
+    letter-spacing: 0.18em !important;
+    padding: 12px !important;
+  }
+  .pin-join-form > button {
+    width: 100%;
+    padding: 13px 16px !important;
+  }
+
+  /* --- Hero / landing --- */
+  .hero-cta-row {
+    flex-direction: column;
+    align-items: stretch;
+    width: 100%;
+    max-width: 420px;
+    gap: 12px !important;
+    margin-bottom: 36px !important;
+  }
+  .hero-cta-row > button {
+    width: 100%;
+    padding: 14px 20px !important;
+    font-size: 15px !important;
+  }
+  .social-proof-pill {
+    border-radius: 18px !important;
+    padding: 10px 16px !important;
+    margin-bottom: 48px !important;
+  }
+
+  /* --- Forms: 16px inputs stop iOS Safari from zooming on focus --- */
+  input,
+  select,
+  textarea {
+    font-size: 16px !important;
+  }
+
+  /* --- Auth drawer --- */
+  .auth-drawer-panel {
+    padding: 20px 18px !important;
+    max-width: 100% !important;
+  }
+
+  /* --- Floating feedback button becomes a compact round button --- */
+  .feedback-fab {
+    right: 16px !important;
+    bottom: 16px !important;
+    padding: 14px !important;
+  }
+  .feedback-fab-label {
+    display: none;
+  }
+
+  /* --- Modal overlays: allow scrolling when content is taller than screen --- */
+  .anti-cheat-blur-overlay {
+    padding: 16px;
+    overflow-y: auto;
+    align-items: flex-start;
+  }
+
+  /* --- Arena --- */
+  .glass-card.arena-hud {
+    padding: 12px 14px !important;
+    margin-bottom: 16px !important;
+  }
+  .arena-hud-stats {
+    gap: 14px !important;
+  }
+  .arena-hud-stats .hud-value {
+    font-size: 18px !important;
+  }
+  .arena-hud-timer {
+    width: 48px !important;
+    height: 48px !important;
+  }
+  .arena-question-title {
+    font-size: 18px !important;
+  }
+  .arena-options-grid {
+    grid-template-columns: 1fr !important;
+    gap: 10px !important;
+  }
+  .arena-option-btn {
+    padding: 14px 16px !important;
+  }
+  .arena-host-controls {
+    flex-direction: column;
+  }
+  .arena-play-grid {
+    gap: 16px !important;
+  }
+  .arena-centered-view {
+    margin-top: 12px !important;
+  }
+  .arena-title {
+    font-size: 26px !important;
+  }
+  .arena-pin-display {
+    font-size: 26px !important;
+    padding: 12px 18px !important;
+    letter-spacing: 0.18em !important;
+  }
+  .arena-result-row {
+    padding: 12px 14px !important;
+    gap: 10px;
+  }
+
+  /* --- Super admin --- */
+  .admin-header-title {
+    align-items: flex-start !important;
+  }
+  .admin-tab-switcher .tab-btn {
+    padding: 10px 6px;
+    font-size: 12px;
+  }
+
+  /* --- Dashboard quiz bank rows --- */
+  .quiz-row-actions {
+    width: 100%;
+  }
+  .quiz-row-actions > button {
+    flex: 1;
+    white-space: nowrap;
+  }
+  .quiz-row-actions > button.icon-only {
+    flex: 0 0 auto;
+  }
+}
+
+@media (max-width: 640px) {
+  .hero-badge-wrap > * {
+    font-size: 11px !important;
+    padding: 6px 12px !important;
+    text-align: center;
+  }
+}
+
+@media (max-width: 640px) {
+  /* Avoid a nested scroll area inside the page on phones */
+  .quiz-list {
+    max-height: none !important;
+    overflow: visible !important;
+    padding-right: 0 !important;
+  }
+  /* Leave room so the floating feedback button doesn't cover the last row */
+  .page-container {
+    padding-bottom: 96px !important;
+  }
+}
+
+@media (max-width: 640px) {
+  /* --- Quiz editor modal: near full-screen sheet on phones --- */
+  .quiz-editor-overlay {
+    padding: 8px !important;
+    align-items: stretch;
+  }
+  .quiz-editor-card {
+    max-height: calc(100dvh - 16px) !important;
+  }
+  .quiz-editor-section {
+    padding-left: 14px !important;
+    padding-right: 14px !important;
+  }
+  .quiz-editor-footer > button {
+    flex: 1;
   }
 }

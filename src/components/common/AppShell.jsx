@@ -44,6 +44,7 @@ export function AppShell({ children, connectionStatus = 'CONNECTED', onOpenAuth 
         }}
       >
         <div
+          className="app-header-inner"
           style={{
             maxWidth: '1280px',
             margin: '0 auto',
@@ -55,6 +56,7 @@ export function AppShell({ children, connectionStatus = 'CONNECTED', onOpenAuth 
         >
           {/* BRAND LOGO */}
           <div
+            className="app-header-brand"
             style={{ display: 'flex', alignItems: 'center', gap: '10px', cursor: 'pointer' }}
             onClick={() => navigate(currentUser ? '/dashboard' : '/')}
           >
@@ -69,12 +71,14 @@ export function AppShell({ children, connectionStatus = 'CONNECTED', onOpenAuth 
                 justifyContent: 'center',
                 fontSize: '18px',
                 boxShadow: '0 0 15px rgba(124, 58, 237, 0.5)',
+                flexShrink: 0,
               }}
             >
               ⚡
             </div>
-            <div>
+            <div style={{ whiteSpace: 'nowrap' }}>
               <span
+                className="app-header-logo-text"
                 style={{
                   fontSize: '20px',
                   fontWeight: '800',
@@ -139,7 +143,7 @@ export function AppShell({ children, connectionStatus = 'CONNECTED', onOpenAuth 
           </nav>
 
           {/* RIGHT ACTION CONTROLS */}
-          <div style={{ display: 'flex', gap: '14px', alignItems: 'center' }}>
+          <div className="app-header-actions" style={{ display: 'flex', gap: '14px', alignItems: 'center', flexShrink: 0 }}>
             <ConnectionIndicator status={connectionStatus} />
 
             {currentUser ? (
@@ -178,7 +182,7 @@ export function AppShell({ children, connectionStatus = 'CONNECTED', onOpenAuth 
 
                 <button
                   onClick={handleLogout}
-                  className="btn-glass"
+                  className="btn-glass hidden-mobile"
                   style={{ padding: '8px 14px', borderRadius: '10px', fontSize: '12px', cursor: 'pointer' }}
                   title="Sign Out"
                 >
@@ -187,7 +191,7 @@ export function AppShell({ children, connectionStatus = 'CONNECTED', onOpenAuth 
                 </button>
               </div>
             ) : (
-              <div style={{ display: 'flex', gap: '10px', alignItems: 'center' }}>
+              <div className="app-header-guest-actions" style={{ display: 'flex', gap: '10px', alignItems: 'center' }}>
                 <button
                   id="nav-signin-btn"
                   onClick={() => onOpenAuth && onOpenAuth('signin')}
@@ -210,14 +214,21 @@ export function AppShell({ children, connectionStatus = 'CONNECTED', onOpenAuth 
             {/* Mobile Menu Button */}
             <button
               onClick={() => setIsMobileMenuOpen(!isMobileMenuOpen)}
+              aria-label={isMobileMenuOpen ? 'Close menu' : 'Open menu'}
+              aria-expanded={isMobileMenuOpen}
               style={{
                 display: 'none',
-                background: 'transparent',
-                border: 'none',
-                color: '#94A3B8',
+                alignItems: 'center',
+                justifyContent: 'center',
+                width: '40px',
+                height: '40px',
+                background: 'rgba(255, 255, 255, 0.05)',
+                border: '1px solid rgba(255, 255, 255, 0.12)',
+                borderRadius: '10px',
+                color: '#E2E8F0',
                 cursor: 'pointer',
               }}
-              className="mobile-menu-btn"
+              className="mobile-menu-btn show-mobile"
             >
               {isMobileMenuOpen ? <X className="w-6 h-6" /> : <Menu className="w-6 h-6" />}
             </button>
@@ -228,7 +239,7 @@ export function AppShell({ children, connectionStatus = 'CONNECTED', onOpenAuth 
         {isMobileMenuOpen && (
           <div
             style={{
-              padding: '16px 24px',
+              padding: '16px',
               background: 'rgba(15, 23, 42, 0.95)',
               borderBottom: '1px solid rgba(255, 255, 255, 0.1)',
               display: 'flex',
@@ -238,7 +249,7 @@ export function AppShell({ children, connectionStatus = 'CONNECTED', onOpenAuth 
           >
             {currentUser ? (
               <>
-                <div style={{ fontSize: '12px', color: '#94A3B8' }}>
+                <div style={{ fontSize: '12px', color: '#94A3B8', overflowWrap: 'anywhere' }}>
                   Signed in as <strong style={{ color: '#F8FAFC' }}>{currentUser.email}</strong>
                 </div>
                 <button
@@ -315,7 +326,7 @@ export function AppShell({ children, connectionStatus = 'CONNECTED', onOpenAuth 
           background: 'rgba(8, 13, 26, 0.5)',
         }}
       >
-        <div style={{ maxWidth: '1200px', margin: '0 auto', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '12px' }}>
+        <div className="app-footer-inner" style={{ maxWidth: '1200px', margin: '0 auto', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '12px' }}>
           <span>🔒 Restricted exclusively to verified SRMIST Campus Network &bull; LevelNLearn V2</span>
           <span style={{ color: '#94A3B8' }}>PLAY &bull; LEARN &bull; GROW</span>
         </div>
