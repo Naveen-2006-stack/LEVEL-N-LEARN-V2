@@ -10,6 +10,7 @@ import {
   TextInput, Select, useToast,
 } from './common/UIComponents.jsx';
 import QuizEditor from './QuizEditor.jsx';
+import AssignDialog from './homework/AssignDialog.jsx';
 import '../styles/globals.css';
 import '../styles/pages/dashboard.css';
 
@@ -53,6 +54,7 @@ export function HostDashboard() {
   // Host + delete
   const [hostingId, setHostingId] = useState(null);
   const hostingRef = useRef(false);
+  const [assignTarget, setAssignTarget] = useState(null);
   const [deleteTarget, setDeleteTarget] = useState(null);
   const [deleting, setDeleting] = useState(false);
   const deletingRef = useRef(false);
@@ -253,6 +255,7 @@ export function HostDashboard() {
             <p>Host a quiz for your class, or join one with a PIN.</p>
           </div>
           <div className="dash-actions">
+            <Button variant="secondary" onClick={() => navigate('/homework')}>Homework</Button>
             <Button id="create-manual-quiz-btn" variant="secondary" icon={<Plus />} onClick={() => openEditor(null)}>New quiz</Button>
             <Button id="generate-ai-quiz-btn" icon={<Sparkles />} onClick={openGenerate}>Generate with AI</Button>
             {isSuperAdmin && (
@@ -389,6 +392,7 @@ export function HostDashboard() {
                         </Button>
                         {manage && (
                           <>
+                            <Button variant="secondary" id={`assign-hw-btn-${quiz.id}`} onClick={() => setAssignTarget(quiz)}>Assign</Button>
                             <Button
                               id={`edit-quiz-btn-${quiz.id}`}
                               data-testid={`edit-quiz-btn-${quiz.id}`}
@@ -417,6 +421,8 @@ export function HostDashboard() {
           )}
         </section>
       </div>
+
+      <AssignDialog quiz={assignTarget} onClose={() => setAssignTarget(null)} />
 
       <Modal
         open={genOpen}
