@@ -4,6 +4,7 @@ import { supabase } from '../config/supabase.js';
 import { quizService, normalizeTimeLimit } from './quizService.js';
 import { signAuthToken, verifyAuthToken, hmacSeed } from '../utils/cryptoUtils.js';
 import { decodeQuestionRow, stripAnswerKey, orderingPermutation, mapShownToOriginal, isAnswerCorrect, isAnswerShapeValid, describeCorrectAnswer } from '../shared/questionTypes.js';
+import { reportService } from './reportService.js';
 
 // Resilient in-memory session registry for zero-downtime offline/test execution
 export const inMemorySessions = new Map();
@@ -366,6 +367,7 @@ export const gameEngineService = {
         status: meta.status || 'lobby',
         currentQuestionIndex: parseInt(meta.current_question || '0', 10),
         hostId: meta.host_id,
+        sessionId: meta.session_id || null,
         questions,
         // Server-computed time left on the live question, so a player who
         // (re)joins mid-round sees the real countdown, not a fresh one.
@@ -640,6 +642,7 @@ export const gameEngineService = {
     let actualCorrectOption = null;
     let revealCorrectOptions = null;
     let correctAnswerText = null;
+    let loggedAnswer = null; // original-index answer, only if well-formed (for reports)
     try {
       const qStr = await redis.get(`room:${roomPin}:questions`);
       if (qStr) {
@@ -658,7 +661,9 @@ export const gameEngineService = {
             submitted = mapShownToOriginal(perm, submitted) ?? [-1];
           }
           const hasAnswer = submitted !== null && submitted !== undefined && submitted !== -1 && submitted !== '';
-          isCorrect = hasAnswer && isAnswerShapeValid(q, submitted) && isAnswerCorrect(q, submitted);
+          const shapeOk = hasAnswer && isAnswerShapeValid(q, submitted);
+          if (shapeOk) loggedAnswer = submitted;
+          isCorrect = shapeOk && isAnswerCorrect(q, submitted);
         }
       }
     } catch (e) {
@@ -721,6 +726,10 @@ export const gameEngineService = {
       currentStreak = 0;
       await redis.hset(streaksKey, playerId, 0);
     }
+
+    // [reports] log this scored answer for session reports / practice review (never throws)
+    await reportService.recordAnswer(roomPin, { playerId, questionIndex: qIndex, answer: loggedAnswer, isCorrect, responseTimeMs: safeResponseTimeMs, points: pointsAwarded });
+    // [/reports]
 
     // Record response time and timestamp for deterministic leaderboard tie-breaking (E5)
     await redis.hincrby(`room:${roomPin}:response_times`, playerId, safeResponseTimeMs);
@@ -812,6 +821,7 @@ export const gameEngineService = {
 
     const sessionId = meta.session_id;
     const leaderboard = await this.getLeaderboard(roomPin);
+    const reportCtx = await reportService.collectForTeardown(roomPin); // [reports]
 
     // 1. Update Game Session Status in Supabase
     await supabase
@@ -836,17 +846,19 @@ export const gameEngineService = {
           final_score: p.score,
           action_points_earned: p.actionPoints,
           violation_logs: p.violationLogs || [],
+          correct_count: reportCtx.correctByPlayer[p.playerId] || 0, // [reports]
         });
+        reportCtx.userIds[p.playerId] = userProfile.id; // [reports]
       }
 
-      const { error: bulkErr } = await supabase
-        .from('session_results')
-        .upsert(resultsPayload, { onConflict: 'session_id, player_id' });
+      const { error: bulkErr } = await reportService.upsertResults(resultsPayload); // [reports] retries without correct_count if unmigrated
 
       if (bulkErr) {
         console.error(`[Game Engine] Bulk teardown insert error: ${bulkErr.message}`);
       }
     }
+
+    await reportService.flush(roomPin, reportCtx, { sessionId, meta, leaderboard }); // [reports]
 
     // 3. Clean up Redis Keys
     const keysToDelete = [

@@ -4,6 +4,7 @@ import LandingPage from './components/LandingPage.jsx';
 import HostDashboard from './components/HostDashboard.jsx';
 import SuperAdminConsole from './components/SuperAdminConsole.jsx';
 import Arena from './components/Arena.jsx';
+import ReportsPage from './components/reports/ReportsPage.jsx';
 import ResetPasswordPage from './components/ResetPasswordPage.jsx';
 import AppShell from './components/common/AppShell.jsx';
 import ProgressPage from './components/progress/ProgressPage.jsx';
@@ -85,6 +86,9 @@ export function App() {
           }
         />
 
+        {/* Host session reports */}
+        <Route path="/reports" element={<RequireAuth><ReportsPage /></RequireAuth>} />
+        <Route path="/reports/:sessionId" element={<RequireAuth><ReportsPage /></RequireAuth>} />
         {/* Student progress: XP, streaks, badges, course leaderboard */}
         <Route path="/progress" element={<RequireAuth><ProgressPage /></RequireAuth>} />
         <Route path="/progress/course" element={<RequireAuth><CourseLeaderboard /></RequireAuth>} />

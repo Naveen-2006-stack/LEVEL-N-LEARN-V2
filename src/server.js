@@ -11,6 +11,7 @@ import { supabase } from './config/supabase.js';
 import { quizRoutes } from './routes/quizRoutes.js';
 import { uploadRoutes } from './routes/uploadRoutes.js';
 import { gameRoutes } from './routes/gameRoutes.js';
+import { reportRoutes } from './routes/reportRoutes.js';
 import { checkRedisHealth, closeRedis, redisReady, getLiveRedisClient } from './config/redis.js';
 import { progressRoutes } from './routes/progressRoutes.js';
 import { assignmentRoutes } from './routes/assignmentRoutes.js';
@@ -227,6 +228,7 @@ server.setNotFoundHandler((request, reply) => {
 await server.register(quizRoutes, { prefix: '/api' });
 await server.register(uploadRoutes, { prefix: '/api' });
 await server.register(gameRoutes, { prefix: '/api' });
+await server.register(reportRoutes, { prefix: '/api' });
 await server.register(progressRoutes, { prefix: '/api' });
 await server.register(assignmentRoutes, { prefix: '/api' });
 

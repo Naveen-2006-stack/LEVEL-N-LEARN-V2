@@ -14,6 +14,7 @@ import AnswerInput from './arena/AnswerInput.jsx';
 import { QUESTION_TYPE_LABELS } from '../shared/questionTypes.js';
 import '../styles/globals.css';
 import '../styles/pages/arena.css';
+import PracticeMode from './practice/PracticeMode.jsx';
 // --- projector / QR / sound (feature) ---
 import { Presentation } from 'lucide-react';
 import QrJoin from './arena/QrJoin.jsx';
@@ -112,6 +113,8 @@ export function Arena({ roomPin, onStatusChange }) {
   const navigate = useNavigate();
   const reduceMotion = useReducedMotion();
   const currentUser = authService.getCurrentUser();
+  const [practiceSessionId, setPracticeSessionId] = useState(null);
+  const [practiceOpen, setPracticeOpen] = useState(false);
   const username = currentUser?.email || 'netid@srmist.edu.in';
   const userId = currentUser?.id;
   const userToken = currentUser?.token;
@@ -282,6 +285,7 @@ export function Arena({ roomPin, onStatusChange }) {
           storePlayerSession(data.playerId, data.playerToken);
         }
         setPlayers(data.activePlayers || {});
+        if (data.gameState?.sessionId) setPracticeSessionId(data.gameState.sessionId);
         setGameState(data.gameState);
         if (Array.isArray(data.gameState?.questions)) questionsRef.current = data.gameState.questions;
         if (data.gameState?.status === 'active') {
@@ -736,6 +740,7 @@ export function Arena({ roomPin, onStatusChange }) {
     return frame(
       <div className="arena-center">
         {showConfetti && <Confetti />}
+        {practiceOpen && <PracticeMode sessionId={practiceSessionId} onClose={() => setPracticeOpen(false)} />}
         <Trophy size={40} aria-hidden="true" />
         <h1>Game over</h1>
         <p role="status">
@@ -770,6 +775,7 @@ export function Arena({ roomPin, onStatusChange }) {
         )}
         <div className="arena-actions">
           {goDashboard}
+          {!isHost && practiceSessionId && <Button variant="highlight" onClick={() => setPracticeOpen(true)}>Practice what you missed</Button>}
           {!isHost && <Button variant="secondary" onClick={() => navigate('/')}>Play again</Button>}
         </div>
       </div>,
