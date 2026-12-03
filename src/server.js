@@ -9,6 +9,7 @@ import { fileURLToPath } from 'url';
 import { config } from './config/env.js';
 import { supabase } from './config/supabase.js';
 import { quizRoutes } from './routes/quizRoutes.js';
+import { bankRoutes } from './routes/bankRoutes.js';
 import { gameRoutes } from './routes/gameRoutes.js';
 import { checkRedisHealth, closeRedis, redisReady } from './config/redis.js';
 import { rateLimits } from './utils/rateLimits.js';
@@ -217,6 +218,7 @@ server.setNotFoundHandler((request, reply) => {
 
 // 4. REST API Routes
 await server.register(quizRoutes, { prefix: '/api' });
+await server.register(bankRoutes, { prefix: '/api' });
 await server.register(gameRoutes, { prefix: '/api' });
 
 // 6. Start server (only when run directly / self-hosted; Vercel imports the handler below)

@@ -6,6 +6,7 @@ import { redis } from '../config/redis.js';
 import { signAuthToken, hashPassword, verifyPassword, verifyAuthToken } from '../utils/cryptoUtils.js';
 import { passwordResetService } from '../services/passwordResetService.js';
 import { emailService } from '../services/emailService.js';
+import { canAccessQuiz, getSharedRoles } from '../services/quizAccess.js';
 
 /**
  * Extracts and verifies the caller's session token from either the
@@ -403,13 +404,15 @@ export const quizController = {
         return reply.code(401).send({ success: false, error: 'Authentication required to create a quiz' });
       }
 
-      const { title, description, questions } = request.body || {};
+      const { title, description, questions, tags, course } = request.body || {};
 
       const createdQuiz = await quizService.createQuiz({
         creatorId: decoded.userId,
         title,
         description,
         questions,
+        tags,
+        course,
       });
 
       return reply.code(201).send({
@@ -430,9 +433,13 @@ export const quizController = {
   async listQuizzes(request, reply) {
     try {
       const { limit, offset } = request.query || {};
+      // Optional identity: lets the list flag quizzes shared with the caller (shared_role).
+      const me = getVerifiedIdentity(request);
+      const sharedRoles = me?.userId ? await getSharedRoles(me.userId) : undefined;
       const result = await quizService.listQuizzes(
         parseInt(limit || '20', 10),
-        parseInt(offset || '0', 10)
+        parseInt(offset || '0', 10),
+        { sharedRoles }
       );
       return reply.send({
         success: true,
@@ -460,10 +467,11 @@ export const quizController = {
       const quiz = await quizService.getQuizById(id);
 
       const decoded = getVerifiedIdentity(request);
-      const isOwner = decoded && decoded.userId && quiz.creator_id === decoded.userId;
-      const isAdmin = decoded && decoded.role === 'super_admin';
+      const isAdmin = !!decoded && decoded.role === 'super_admin';
+      // Owner, super_admin and people the quiz is shared with see the answer key.
+      const canViewKey = !!decoded?.userId && (await canAccessQuiz(decoded.userId, id, 'view', { isAdmin })).allowed;
 
-      const responseQuiz = (isOwner || isAdmin)
+      const responseQuiz = (canViewKey || isAdmin)
         ? quiz
         : {
             ...quiz,
@@ -494,19 +502,16 @@ export const quizController = {
       }
 
       const { id } = request.params;
-      const owner = await quizService.getQuizOwner(id);
-      if (!owner) {
+      const access = await canAccessQuiz(decoded.userId, id, 'edit', { isAdmin: decoded.role === 'super_admin' });
+      if (!access.exists) {
         return reply.code(404).send({ success: false, error: 'Quiz not found' });
       }
-
-      const isOwner = owner.creator_id === decoded.userId;
-      const isAdmin = decoded.role === 'super_admin';
-      if (!isOwner && !isAdmin) {
+      if (!access.allowed) {
         return reply.code(403).send({ success: false, error: 'You do not have permission to modify this quiz' });
       }
 
-      const { title, description, questions } = request.body || {};
-      const updated = await quizService.updateQuiz(id, { title, description, questions });
+      const { title, description, questions, tags, course } = request.body || {};
+      const updated = await quizService.updateQuiz(id, { title, description, questions, tags, course });
       return reply.send({
         success: true,
         data: updated,
@@ -531,14 +536,11 @@ export const quizController = {
       }
 
       const { id } = request.params;
-      const owner = await quizService.getQuizOwner(id);
-      if (!owner) {
+      const access = await canAccessQuiz(decoded.userId, id, 'owner', { isAdmin: decoded.role === 'super_admin' });
+      if (!access.exists) {
         return reply.code(404).send({ success: false, error: 'Quiz not found' });
       }
-
-      const isOwner = owner.creator_id === decoded.userId;
-      const isAdmin = decoded.role === 'super_admin';
-      if (!isOwner && !isAdmin) {
+      if (!access.allowed) {
         return reply.code(403).send({ success: false, error: 'You do not have permission to delete this quiz' });
       }
 

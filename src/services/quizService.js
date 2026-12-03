@@ -4,6 +4,18 @@ import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { hashPassword } from '../utils/cryptoUtils.js';
+import { encodeOptionsEnvelope, decodeQuestionRow } from '../shared/questionTypes.js';
+
+// Postgres / PostgREST codes for "column or table does not exist yet" (draft migration unapplied).
+const MISSING_SCHEMA_CODES = new Set(['42703', '42P01', 'PGRST204', 'PGRST205']);
+export const isMissingSchemaError = (err) => !!err && (MISSING_SCHEMA_CODES.has(err.code) || /column .* does not exist|schema cache/i.test(err.message || ''));
+
+/** Quiz-level tags: trimmed, lowercased, unique, max 20 of 40 chars. */
+export function cleanQuizTags(tags) {
+  if (!Array.isArray(tags)) return [];
+  return Array.from(new Set(tags.map((t) => String(t ?? '').trim().toLowerCase().slice(0, 40)).filter(Boolean))).slice(0, 20);
+}
+export const cleanCourse = (c) => (typeof c === 'string' && c.trim() ? c.trim().slice(0, 100) : null);
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -478,13 +490,14 @@ export const quizService = {
       correct_option: correctIdx,
       difficulty_tier: difficulty,
       image_url: imageUrl,
+      tags: cleanQuizTags(q.tags),
     };
   },
 
   /**
    * Creates a manual quiz with nested questions in Supabase.
    */
-  async createQuiz({ creatorId, title, description, questions }) {
+  async createQuiz({ creatorId, title, description, questions, tags, course }) {
     if (!title || typeof title !== 'string' || !title.trim()) {
       throw new Error('Quiz title is required');
     }
@@ -495,15 +508,19 @@ export const quizService = {
     const validatedQuestions = questions.map((q, idx) => this.validateQuestionPayload(q, idx));
 
     // 1. Insert Quiz Record
-    const { data: quiz, error: quizError } = await supabase
-      .from('quizzes')
-      .insert([{ 
-        creator_id: creatorId || null, 
-        title: title.trim(), 
-        description: (description || '').trim() 
-      }])
-      .select()
-      .single();
+    const quizRow = {
+      creator_id: creatorId || null,
+      title: title.trim(),
+      description: (description || '').trim(),
+    };
+    const cleanTagList = cleanQuizTags(tags);
+    const cleanCourseName = cleanCourse(course);
+    const insertQuiz = (row) => supabase.from('quizzes').insert([row]).select().single();
+    let { data: quiz, error: quizError } = await insertQuiz({ ...quizRow, tags: cleanTagList, course: cleanCourseName });
+    // Tags/course columns come from a draft migration: retry without them if missing.
+    if (quizError && isMissingSchemaError(quizError)) {
+      ({ data: quiz, error: quizError } = await insertQuiz(quizRow));
+    }
 
     if (quizError) {
       if (quizError.code === '42501') {
@@ -514,6 +531,8 @@ export const quizService = {
           creator_id: creatorId || null,
           title: title.trim(),
           description: (description || '').trim(),
+          tags: cleanTagList,
+          course: cleanCourseName,
           created_at: new Date().toISOString(),
           questions: validatedQuestions.map((q, idx) => ({
             id: `q_item_${idx}_${Date.now()}`,
@@ -523,6 +542,7 @@ export const quizService = {
             correct_option: q.correct_option,
             difficulty_tier: q.difficulty_tier,
             image_url: q.image_url || null,
+            tags: q.tags || [],
             created_at: new Date().toISOString(),
           }))
         };
@@ -537,7 +557,7 @@ export const quizService = {
     const questionsPayload = validatedQuestions.map((q) => ({
       quiz_id: quiz.id,
       question_text: q.question_text,
-      options: q.image_url ? { choices: q.options, image_url: q.image_url } : q.options,
+      options: encodeOptionsEnvelope(q),
       correct_option: q.correct_option,
       difficulty_tier: q.difficulty_tier,
     }));
@@ -574,6 +594,11 @@ export const quizService = {
 
     if (error || !data) return null;
     return data;
+  },
+
+  /** Quizzes held in the in-memory/disk fallback store (used when Supabase refuses writes). */
+  getInMemoryQuizzes() {
+    return Array.from(inMemoryQuizzes.values());
   },
 
   /**
@@ -634,6 +659,7 @@ export const quizService = {
         correct_option: Number(q.correct_option),
         difficulty_tier: q.difficulty_tier || 'medium',
         image_url: img,
+        tags: decodeQuestionRow(q).tags,
         created_at: q.created_at,
       };
     });
@@ -647,7 +673,7 @@ export const quizService = {
   /**
    * Lists all quizzes (with optional pagination).
    */
-  async listQuizzes(limit = 50, offset = 0) {
+  async listQuizzes(limit = 50, offset = 0, { sharedRoles } = {}) {
     const { data: quizzes, error, count } = await supabase
       .from('quizzes')
       .select('*, creator:users(id, username), questions(count)', { count: 'exact' })
@@ -662,6 +688,9 @@ export const quizService = {
       creator: null,
       count: q.questions ? q.questions.length : 0,
       topic: q.description?.slice(0, 35) || 'General',
+      tags: q.tags || [],
+      course: q.course || null,
+      shared_role: sharedRoles?.get(q.id) || null,
       created_at: q.created_at,
     }));
 
@@ -677,9 +706,23 @@ export const quizService = {
       };
     }
 
+    // Quizzes shared with the caller may fall outside this page: fetch the missing ones.
+    let rows = quizzes || [];
+    if (sharedRoles && sharedRoles.size) {
+      const have = new Set(rows.map((r) => r.id));
+      const missing = Array.from(sharedRoles.keys()).filter((id) => !have.has(id) && !inMemoryQuizzes.has(id));
+      if (missing.length) {
+        const { data: extra } = await supabase
+          .from('quizzes')
+          .select('*, creator:users(id, username), questions(count)')
+          .in('id', missing);
+        rows = [...rows, ...(extra || [])];
+      }
+    }
+
     const formattedQuizzes = [
       ...memoryList,
-      ...(quizzes || []).map((q) => ({
+      ...rows.map((q) => ({
         id: q.id,
         title: q.title,
         description: q.description || '',
@@ -687,6 +730,9 @@ export const quizService = {
         creator: q.creator || null,
         count: Array.isArray(q.questions) && q.questions[0]?.count !== undefined ? q.questions[0].count : 0,
         topic: q.description?.slice(0, 35) || 'General',
+        tags: Array.isArray(q.tags) ? q.tags : [],
+        course: q.course || null,
+        shared_role: sharedRoles?.get(q.id) || null,
         created_at: q.created_at,
       }))
     ];
@@ -697,11 +743,13 @@ export const quizService = {
   /**
    * Updates an existing quiz and replaces/modifies its nested questions.
    */
-  async updateQuiz(quizId, { title, description, questions }) {
+  async updateQuiz(quizId, { title, description, questions, tags, course }) {
     if (inMemoryQuizzes.has(quizId)) {
       const existing = inMemoryQuizzes.get(quizId);
       if (title !== undefined) existing.title = title.trim();
       if (description !== undefined) existing.description = description.trim();
+      if (tags !== undefined) existing.tags = cleanQuizTags(tags);
+      if (course !== undefined) existing.course = cleanCourse(course);
       if (questions !== undefined) {
         existing.questions = questions.map((q, idx) => ({
           id: q.id || `q_item_${idx}_${Date.now()}`,
@@ -711,6 +759,7 @@ export const quizService = {
           correct_option: q.correct_option,
           difficulty_tier: q.difficulty_tier || 'medium',
           image_url: q.image_url || null,
+          tags: cleanQuizTags(q.tags),
           created_at: q.created_at || new Date().toISOString(),
         }));
       }
@@ -730,11 +779,17 @@ export const quizService = {
       updatePayload.description = typeof description === 'string' ? description.trim() : '';
     }
 
-    if (Object.keys(updatePayload).length > 0) {
-      const { error: quizErr } = await supabase
-        .from('quizzes')
-        .update(updatePayload)
-        .eq('id', quizId);
+    const extraPayload = {};
+    if (tags !== undefined) extraPayload.tags = cleanQuizTags(tags);
+    if (course !== undefined) extraPayload.course = cleanCourse(course);
+
+    if (Object.keys(updatePayload).length > 0 || Object.keys(extraPayload).length > 0) {
+      const updateRow = (row) => supabase.from('quizzes').update(row).eq('id', quizId);
+      let { error: quizErr } = await updateRow({ ...updatePayload, ...extraPayload });
+      // Tags/course columns come from a draft migration: retry without them if missing.
+      if (quizErr && isMissingSchemaError(quizErr) && Object.keys(extraPayload).length > 0) {
+        quizErr = Object.keys(updatePayload).length > 0 ? (await updateRow(updatePayload)).error : null;
+      }
 
       if (quizErr) {
         throw new Error(`Failed to update quiz header: ${quizErr.message}`);
@@ -760,7 +815,7 @@ export const quizService = {
       const questionsPayload = validatedQuestions.map((q) => ({
         quiz_id: quizId,
         question_text: q.question_text,
-        options: q.image_url ? { choices: q.options, image_url: q.image_url } : q.options,
+        options: encodeOptionsEnvelope(q),
         correct_option: q.correct_option,
         difficulty_tier: q.difficulty_tier,
       }));
