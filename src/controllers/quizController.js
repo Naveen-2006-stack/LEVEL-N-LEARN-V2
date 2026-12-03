@@ -585,7 +585,7 @@ export const quizController = {
         data: result,
       });
     } catch (err) {
-      return reply.code(500).send({
+      return reply.code(err.statusCode || 500).send({
         success: false,
         error: err.message,
       });
@@ -616,8 +616,8 @@ export const quizController = {
         data: session,
       });
     } catch (err) {
-      console.error('[createGameSession Error]', err);
-      return reply.code(400).send({
+      console.error('[createGameSession Error]', err.message);
+      return reply.code(err.message === 'Room PIN is already in use' ? 409 : 400).send({
         success: false,
         error: err.message,
       });

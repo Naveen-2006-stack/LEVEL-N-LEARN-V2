@@ -40,7 +40,23 @@ export const gameEngineService = {
    * Creates a new live game session in Redis (and initializes game_sessions in Supabase).
    */
   async createSession({ quizId, hostId, roomPin }) {
-    const pin = roomPin || this.generateRoomPin();
+    // A host-chosen PIN must never overwrite (hijack) a live room, and a random PIN
+    // must not collide with one: retry random PINs, reject taken custom PINs.
+    let pin = roomPin;
+    if (pin) {
+      if (!/^\d{6}$/.test(String(pin))) throw new Error('Room PIN must be a 6-digit number');
+      pin = String(pin);
+      const existing = await redis.hgetall(`room:${pin}:meta`);
+      if (existing && existing.host_id && existing.status !== 'completed' && existing.status !== 'ended') {
+        throw new Error('Room PIN is already in use');
+      }
+    } else {
+      for (let attempt = 0; attempt < 10; attempt++) {
+        const candidate = this.generateRoomPin();
+        if (!(await redis.exists(`room:${candidate}:meta`))) { pin = candidate; break; }
+      }
+      if (!pin) throw new Error('Could not allocate a free room PIN, please retry');
+    }
     let dbSessionId = crypto.randomUUID();
     const isMock = quizId === 'q_demo1' || quizId === 'q_demo2' || quizId === 'q_001' || quizId === 'q_002' || quizId?.startsWith('q_ai_');
 
@@ -349,7 +365,8 @@ export const gameEngineService = {
 
     await redis.hset(metaKey, {
       status: 'active',
-      current_question: '0'
+      current_question: '0',
+      question_started_at: Date.now().toString(),
     });
 
     if (inMemorySessions.has(roomPin)) {
@@ -374,7 +391,8 @@ export const gameEngineService = {
 
     await redis.hset(metaKey, {
       status: 'active',
-      current_question: currentIndex.toString()
+      current_question: currentIndex.toString(),
+      question_started_at: Date.now().toString(),
     });
 
     // Clear the answers set for the next question to allow new submissions
@@ -423,6 +441,15 @@ export const gameEngineService = {
    * Module 4: Live Game State & Adaptive Engine (Answer Processing)
    * All score calculation, streaks, and AP points handled strictly in Redis.
    */
+  /** Correct option index for a question, or null. Only call after the player has answered. */
+  async _getCorrectOption(roomPin, qIndex) {
+    try {
+      const qStr = await redis.get(`room:${roomPin}:questions`);
+      const q = qStr ? JSON.parse(qStr)[qIndex] : null;
+      return q ? Number(q.correct_option) : null;
+    } catch { return null; }
+  },
+
   async processAnswerSubmission(roomPin, { playerToken, questionIndex, selectedOption, responseTimeMs }) {
     // 0. Identity comes ONLY from the signed player join token -- never from
     // a client-supplied playerId. This is what makes impersonation via a
@@ -446,12 +473,30 @@ export const gameEngineService = {
       throw new Error('Unauthorized: player has not joined this room');
     }
 
+    // Finished rooms never accept answers. (Lobby submissions are still tolerated:
+    // tests/security.spec.js submits before start; the question-index and time
+    // checks below bound what they can do.)
+    if (meta.status === 'completed' || meta.status === 'ended') {
+      throw new Error('Answer rejected: game is not active');
+    }
+
     // Reject answers for a question that isn't the room's current active question
     // (prevents pre-submitting/backdating answers for questions outside the live round).
     const activeIndex = parseInt(meta.current_question || '0', 10);
     const qIndex = parseInt(questionIndex, 10);
     if (!Number.isInteger(qIndex) || qIndex !== activeIndex) {
       throw new Error('Answer rejected: question is not currently active');
+    }
+
+    // Time-up: the server owns the clock. Anything later than the question window
+    // (+ grace for network latency) is rejected, and the claimed response time can
+    // never be lower than what the server itself observed.
+    const QUESTION_WINDOW_MS = 20000;
+    const LATENCY_GRACE_MS = 3000;
+    const startedAt = parseInt(meta.question_started_at || '0', 10);
+    const serverElapsedMs = startedAt > 0 ? Math.max(0, Date.now() - startedAt) : null;
+    if (serverElapsedMs !== null && serverElapsedMs > QUESTION_WINDOW_MS + LATENCY_GRACE_MS) {
+      throw new Error('Answer rejected: time is up for this question');
     }
 
     // 1. Prevent duplicate submissions per question using an atomic Redis SET operation (E4: Idempotent)
@@ -472,6 +517,7 @@ export const gameEngineService = {
         newTotalAP: currentAP,
         ignored: true,
         duplicate: true,
+        correctOption: await this._getCorrectOption(roomPin, qIndex),
       };
     }
 
@@ -495,7 +541,11 @@ export const gameEngineService = {
     // Server-clamped response time: never trust the client's raw value, which can
     // otherwise be set to 0/negative to farm an unbounded speed-bonus multiplier.
     const rawRt = Number(responseTimeMs);
-    const safeResponseTimeMs = Number.isFinite(rawRt) ? Math.min(Math.max(rawRt, 0), 20000) : 20000;
+    let safeResponseTimeMs = Number.isFinite(rawRt) ? Math.min(Math.max(rawRt, 0), QUESTION_WINDOW_MS) : QUESTION_WINDOW_MS;
+    if (serverElapsedMs !== null) {
+      // Client may report slightly less than server-observed (latency), never much less.
+      safeResponseTimeMs = Math.min(QUESTION_WINDOW_MS, Math.max(safeResponseTimeMs, serverElapsedMs - LATENCY_GRACE_MS));
+    }
 
     const streaksKey = `room:${roomPin}:streaks`;
     const scoresKey = `room:${roomPin}:scores`;

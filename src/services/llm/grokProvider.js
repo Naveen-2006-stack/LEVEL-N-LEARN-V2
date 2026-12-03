@@ -16,6 +16,7 @@ ${JSON.stringify(jsonSchemaHint, null, 2)}`;
 
   const response = await fetch(url, {
     method: 'POST',
+    signal: AbortSignal.timeout(20000),
     headers: {
       'Content-Type': 'application/json',
       'Authorization': `Bearer ${config.llm.grokApiKey}`
@@ -32,7 +33,7 @@ ${JSON.stringify(jsonSchemaHint, null, 2)}`;
   });
 
   if (!response.ok) {
-    const errText = await response.text();
+    const errText = (await response.text().catch(() => '')).slice(0, 200);
     throw new Error(`xAI Grok API error status ${response.status}: ${errText}`);
   }
 

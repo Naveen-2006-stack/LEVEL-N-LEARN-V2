@@ -2,14 +2,23 @@ import { gameEngineService } from '../services/gameEngineService.js';
 import { verifyAuthToken } from '../utils/cryptoUtils.js';
 import { supabase } from '../config/supabase.js';
 
-// Helper to broadcast via Supabase Realtime from the server
+// Helper to broadcast via Supabase Realtime from the server (REST broadcast).
+// Realtime fan-out is best-effort: a broadcast failure must never fail the
+// request (game state is already committed in Redis), and the channel is always
+// released so serverless instances do not leak sockets/listeners.
 async function broadcastToRoom(roomPin, event, data) {
-  const channel = supabase.channel(`room:${roomPin}`);
-  await channel.send({
-    type: 'broadcast',
-    event: event,
-    payload: data,
-  });
+  let channel;
+  try {
+    channel = supabase.channel(`room:${roomPin}`);
+    await Promise.race([
+      channel.send({ type: 'broadcast', event, payload: data }),
+      new Promise((_, rej) => setTimeout(() => rej(new Error('broadcast timeout')), 4000)),
+    ]);
+  } catch (e) {
+    console.warn(`[Broadcast] ${event} for room ${roomPin} failed: ${e.message}`);
+  } finally {
+    if (channel) supabase.removeChannel(channel).catch(() => {});
+  }
 }
 
 export const gameController = {
@@ -169,6 +178,15 @@ export const gameController = {
       // Broadcast updated live leaderboard to room
       const leaderboard = await gameEngineService.getLeaderboard(trimmedPin);
       await broadcastToRoom(trimmedPin, 'leaderboard_update', { leaderboard });
+      // Per-player result event. correctOption is deliberately NOT in this room-wide
+      // broadcast: other players may not have answered yet and would see the key.
+      await broadcastToRoom(trimmedPin, 'answer_result', {
+        playerId: result.playerId,
+        questionIndex: parseInt(questionIndex, 10),
+        isCorrect: result.isCorrect,
+        pointsAwarded: result.pointsAwarded,
+        newTotalScore: result.newTotalScore,
+      });
 
       // Return the result directly to the submitting player
       return reply.send({
@@ -176,6 +194,8 @@ export const gameController = {
         duplicate: !!result.duplicate,
         ignored: !!result.ignored,
         isCorrect: result.isCorrect,
+        // Revealed only in the submitter's own response, after their answer is recorded.
+        correctOption: result.correctOption ?? null,
         pointsAwarded: result.pointsAwarded,
         newTotalScore: result.newTotalScore,
         currentStreak: result.currentStreak,
@@ -184,7 +204,12 @@ export const gameController = {
         newTotalAP: result.newTotalAP,
       });
     } catch (err) {
-      return reply.code(err.message?.includes('Unauthorized') ? 401 : 500).send({ error: `Failed to process answer: ${err.message}` });
+      const msg = err.message || '';
+      const status = msg.includes('Unauthorized') ? 401
+        : msg.startsWith('Answer rejected') ? 409
+        : msg.includes('does not exist') ? 404
+        : 500;
+      return reply.code(status).send({ success: false, error: status === 500 ? `Failed to process answer: ${msg}` : msg });
     }
   },
 

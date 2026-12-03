@@ -1,222 +1,145 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { 
-  ShieldCheck, Users, Radio, BookOpen, Inbox, CheckCircle2, 
-  ArrowLeft, RefreshCw, Loader2, Sparkles, UserCheck, ShieldAlert 
-} from 'lucide-react';
+import { Users, Inbox, ArrowLeft, RefreshCw } from 'lucide-react';
 import AppShell from './common/AppShell.jsx';
-import { GlassCard, StatCard, Badge } from './common/UIComponents.jsx';
+import { Button, Card, Badge, StatCard, Alert, Modal, EmptyState, Skeleton } from './common/UIComponents.jsx';
 import '../styles/globals.css';
+import '../styles/pages/admin.css';
 
 /**
- * SuperAdminConsole Component - LevelNLearn (SRMIST Campus Edition)
- * Exclusive Super Admin monitoring console for system status, user permissions,
- * and campus user feedback triage.
+ * SuperAdminConsole - admin workspace for feedback triage and the account list.
+ * NOTE: access is gated client-side by RequireAdmin in App.jsx.
  */
 export function SuperAdminConsole() {
   const navigate = useNavigate();
-  const [activeTab, setActiveTab] = useState('overview'); // 'overview' | 'inbox' | 'users'
+  const [activeTab, setActiveTab] = useState('inbox'); // 'inbox' | 'users'
 
-  // Data States
   const [feedbackList, setFeedbackList] = useState([]);
   const [userList, setUserList] = useState([]);
-  const [stats, setStats] = useState({
-    totalUsers: 2,
-    activeRooms: 3,
-    quizzesGenerated: 14,
-  });
 
   const [isLoading, setIsLoading] = useState(true);
+  const [loadError, setLoadError] = useState('');
   const [actionStatus, setActionStatus] = useState('');
+  const [confirmItem, setConfirmItem] = useState(null);
+  const [isUpdating, setIsUpdating] = useState(false);
 
   const loadFeedbackData = async () => {
-    setIsLoading(true);
     // Mock feedback records
     setFeedbackList([
       { id: 'fb_101', created_at: new Date().toISOString(), user_email: 'player1@srmist.edu.in', message: 'The Anti-Cheat hotkey blocker works amazingly! Would love a dark purple question theme.', status: 'unread' },
       { id: 'fb_102', created_at: new Date(Date.now() - 3600000).toISOString(), user_email: 'scholar2@srmist.edu.in', message: 'Could we increase the sprint timer to 20 seconds for complex DSA questions?', status: 'resolved' },
     ]);
-    setIsLoading(false);
   };
 
   const loadUserData = async () => {
-    try {
-      const mockUsers = [
-        { id: 1, username: 'quizsrm@gmail.com', role: 'super_admin' },
-        { id: 2, username: 'player1@srmist.edu.in', role: 'user' },
-        { id: 3, username: 'scholar2@srmist.edu.in', role: 'user' },
-      ];
-      setUserList(mockUsers);
-      setStats((prev) => ({ ...prev, totalUsers: mockUsers.length }));
-    } catch (e) {
-      console.error('Failed to fetch user list:', e.message);
-    }
+    const mockUsers = [
+      { id: 1, username: 'quizsrm@gmail.com', role: 'super_admin' },
+      { id: 2, username: 'player1@srmist.edu.in', role: 'user' },
+      { id: 3, username: 'scholar2@srmist.edu.in', role: 'user' },
+    ];
+    setUserList(mockUsers);
   };
 
-  useEffect(() => {
-    loadFeedbackData();
-    loadUserData();
+  const loadAll = useCallback(async () => {
+    setIsLoading(true);
+    setLoadError('');
+    try {
+      await Promise.all([loadFeedbackData(), loadUserData()]);
+    } catch (e) {
+      setLoadError(e?.message || 'Something went wrong while loading admin data.');
+    } finally {
+      setIsLoading(false);
+    }
   }, []);
 
+  useEffect(() => {
+    loadAll();
+  }, [loadAll]);
+
+  useEffect(() => {
+    if (!actionStatus) return undefined;
+    const t = setTimeout(() => setActionStatus(''), 2500);
+    return () => clearTimeout(t);
+  }, [actionStatus]);
+
   const handleUpdateStatus = async (id, status) => {
-    setActionStatus(`Updating feedback #${id.slice(0, 6)}...`);
-    setTimeout(() => {
-      setFeedbackList((prev) =>
-        prev.map((item) => (item.id === id ? { ...item, status } : item))
-      );
-      setActionStatus('✅ Status updated successfully!');
-      setTimeout(() => setActionStatus(''), 2000);
-    }, 400);
+    setIsUpdating(true);
+    await new Promise((r) => setTimeout(r, 400));
+    setFeedbackList((prev) => prev.map((item) => (item.id === id ? { ...item, status } : item)));
+    setIsUpdating(false);
+    setConfirmItem(null);
+    setActionStatus('Feedback marked as resolved.');
   };
+
+  const unread = feedbackList.filter((f) => f.status === 'unread').length;
 
   return (
     <AppShell>
-      <div className="page-container" style={{ maxWidth: '1200px', margin: '0 auto', padding: '36px 24px 80px 24px' }}>
-        
-        {/* HEADER */}
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '16px', marginBottom: '32px' }}>
-          <div className="admin-header-title" style={{ display: 'flex', alignItems: 'center', gap: '14px', minWidth: 0 }}>
-            <button
-              onClick={() => navigate('/dashboard')}
-              aria-label="Back to dashboard"
-              className="btn-glass"
-              style={{ padding: '10px 14px', borderRadius: '12px', flexShrink: 0 }}
-            >
-              <ArrowLeft className="w-4 h-4" />
-            </button>
-            <div>
-              <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                <Badge variant="purple" icon={ShieldAlert}>SUPER ADMIN CONSOLE</Badge>
-              </div>
-              <h1 style={{ fontSize: 'clamp(24px, 3.5vw, 32px)', fontWeight: '800', color: '#F8FAFC', marginTop: '4px' }}>
-                SRMIST Platform Governance & Monitoring
-              </h1>
-            </div>
+      <div className="page-container admin-page">
+        <div className="admin-head">
+          <div className="admin-title">
+            <Button variant="secondary" className="btn-icon" onClick={() => navigate('/dashboard')} aria-label="Back to dashboard" icon={<ArrowLeft size={20} aria-hidden="true" />} />
+            <h1>Admin console</h1>
           </div>
-
-          <button
-            onClick={() => { loadFeedbackData(); loadUserData(); }}
-            className="btn-glass"
-            style={{ padding: '10px 18px', borderRadius: '12px', fontSize: '13px' }}
-          >
-            <RefreshCw className="w-4 h-4 mr-1 text-purple-400" />
-            <span>Refresh Telemetry</span>
-          </button>
+          <Button variant="secondary" size="sm" onClick={loadAll} loading={isLoading} icon={<RefreshCw size={16} aria-hidden="true" />}>Refresh</Button>
         </div>
 
-        {actionStatus && (
-          <div className="error-alert" style={{ background: 'rgba(16, 185, 129, 0.12)', borderColor: 'rgba(16, 185, 129, 0.3)', color: '#34D399', marginBottom: '24px' }}>
-            <CheckCircle2 className="w-5 h-5 shrink-0 text-emerald-400" />
-            <span>{actionStatus}</span>
+        <div aria-live="polite">
+          {actionStatus && <Alert variant="success">{actionStatus}</Alert>}
+        </div>
+
+        {loadError && (
+          <Alert variant="error" title="Could not load admin data">
+            {loadError} Check your connection and try again.
+          </Alert>
+        )}
+
+        {isLoading ? (
+          <div className="admin-stats" role="status" aria-label="Loading">
+            <Skeleton height={96} radius="16px" />
+            <Skeleton height={96} radius="16px" />
+          </div>
+        ) : (
+          <div className="admin-stats">
+            <StatCard label="Accounts" value={userList.length} icon={Users} color="cyan" />
+            <StatCard label="Unread feedback" value={unread} subtext={`${feedbackList.length} total`} icon={Inbox} color="amber" />
           </div>
         )}
 
-        {/* TAB SWITCHER */}
-        <div className="tab-switcher admin-tab-switcher" style={{ gridTemplateColumns: 'repeat(3, 1fr)', maxWidth: '560px', marginBottom: '28px' }}>
-          <button
-            className={`tab-btn ${activeTab === 'overview' ? 'active' : ''}`}
-            onClick={() => setActiveTab('overview')}
-          >
-            System Metrics
+        <div className="tabs admin-tabs" role="tablist" aria-label="Admin sections">
+          <button type="button" role="tab" aria-selected={activeTab === 'inbox'} className="tab" onClick={() => setActiveTab('inbox')}>
+            Feedback ({unread})
           </button>
-          <button
-            className={`tab-btn ${activeTab === 'inbox' ? 'active' : ''}`}
-            onClick={() => setActiveTab('inbox')}
-          >
-            Feedback Inbox ({feedbackList.filter((f) => f.status === 'unread').length})
-          </button>
-          <button
-            className={`tab-btn ${activeTab === 'users' ? 'active' : ''}`}
-            onClick={() => setActiveTab('users')}
-          >
-            Campus Accounts ({userList.length})
+          <button type="button" role="tab" aria-selected={activeTab === 'users'} className="tab" onClick={() => setActiveTab('users')}>
+            Accounts ({userList.length})
           </button>
         </div>
 
-        {/* TAB 1: SYSTEM OVERVIEW */}
-        {activeTab === 'overview' && (
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(280px, 100%), 1fr))', gap: '20px' }}>
-            <StatCard
-              label="Registered Campus Users"
-              value={stats.totalUsers}
-              subtext="Verified @srmist.edu.in Accounts"
-              icon={Users}
-              color="cyan"
-            />
-            <StatCard
-              label="Active Game Rooms"
-              value={stats.activeRooms}
-              subtext="Connected via Fastify WebSockets"
-              icon={Radio}
-              color="green"
-            />
-            <StatCard
-              label="AI Quizzes Synthesized"
-              value={stats.quizzesGenerated}
-              subtext="Groq Llama-3.3 + Gemini 3.1 Pro"
-              icon={BookOpen}
-              color="purple"
-            />
-          </div>
-        )}
-
-        {/* TAB 2: FEEDBACK INBOX */}
         {activeTab === 'inbox' && (
-          <GlassCard>
-            <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '20px' }}>
-              <Inbox className="w-5 h-5 text-purple-400" />
-              <h2 style={{ fontSize: '18px', fontWeight: '800', color: '#F8FAFC' }}>
-                Campus User Feedback & Bug Ingestion
-              </h2>
-            </div>
-
+          <section className="admin-section" aria-labelledby="admin-inbox-h">
+            <h2 id="admin-inbox-h">Feedback inbox</h2>
             {isLoading ? (
-              <div style={{ textAlign: 'center', padding: '40px', color: '#94A3B8' }}>
-                <Loader2 className="w-6 h-6 animate-spin mx-auto mb-2" />
-                <span>Loading feedback stream...</span>
-              </div>
+              <Skeleton height={140} radius="16px" />
             ) : feedbackList.length === 0 ? (
-              <p style={{ color: '#94A3B8', textAlign: 'center', padding: '40px' }}>No feedback submissions yet.</p>
+              <Card><EmptyState icon={Inbox} title="No feedback yet" description="Messages from players and hosts will show up here." /></Card>
             ) : (
-              <div style={{ overflowX: 'auto' }}>
-                <table style={{ width: '100%', borderCollapse: 'collapse', textAlign: 'left', fontSize: '14px' }}>
+              <div className="table-wrap">
+                <table className="table admin-table">
                   <thead>
-                    <tr style={{ borderBottom: '1px solid rgba(255, 255, 255, 0.08)', color: '#94A3B8' }}>
-                      <th style={{ padding: '14px 12px' }}>Timestamp</th>
-                      <th style={{ padding: '14px 12px' }}>User Email</th>
-                      <th style={{ padding: '14px 12px' }}>Message Details</th>
-                      <th style={{ padding: '14px 12px' }}>Status</th>
-                      <th style={{ padding: '14px 12px' }}>Action</th>
-                    </tr>
+                    <tr><th scope="col">Time</th><th scope="col">From</th><th scope="col">Message</th><th scope="col">Status</th><th scope="col">Action</th></tr>
                   </thead>
                   <tbody>
                     {feedbackList.map((item) => (
-                      <tr key={item.id} style={{ borderBottom: '1px solid rgba(255, 255, 255, 0.04)' }}>
-                        <td style={{ padding: '14px 12px', color: '#64748B', whiteSpace: 'nowrap', fontSize: '12px' }}>
-                          {new Date(item.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
-                        </td>
-                        <td style={{ padding: '14px 12px', fontWeight: '700', color: '#60A5FA' }}>
-                          {item.user_email}
-                        </td>
-                        <td style={{ padding: '14px 12px', color: '#F8FAFC' }}>
-                          {item.message}
-                        </td>
-                        <td style={{ padding: '14px 12px' }}>
-                          <Badge variant={item.status === 'resolved' ? 'green' : 'amber'}>
-                            {item.status}
-                          </Badge>
-                        </td>
-                        <td style={{ padding: '14px 12px' }}>
+                      <tr key={item.id}>
+                        <td className="when">{new Date(item.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</td>
+                        <td className="who">{item.user_email}</td>
+                        <td className="msg">{item.message}</td>
+                        <td><Badge variant={item.status === 'resolved' ? 'green' : 'amber'}>{item.status}</Badge></td>
+                        <td>
                           {item.status !== 'resolved' ? (
-                            <button
-                              onClick={() => handleUpdateStatus(item.id, 'resolved')}
-                              className="btn-green-action"
-                              style={{ padding: '6px 12px', fontSize: '12px', borderRadius: '8px' }}
-                            >
-                              Resolve
-                            </button>
+                            <Button size="sm" variant="secondary" onClick={() => setConfirmItem(item)}>Resolve</Button>
                           ) : (
-                            <span style={{ color: '#34D399', fontSize: '12px', fontWeight: '700' }}>✓ Resolved</span>
+                            <span className="admin-note">Done</span>
                           )}
                         </td>
                       </tr>
@@ -225,51 +148,52 @@ export function SuperAdminConsole() {
                 </table>
               </div>
             )}
-          </GlassCard>
+          </section>
         )}
 
-        {/* TAB 3: USER DIRECTORY */}
         {activeTab === 'users' && (
-          <GlassCard>
-            <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '20px' }}>
-              <UserCheck className="w-5 h-5 text-emerald-400" />
-              <h2 style={{ fontSize: '18px', fontWeight: '800', color: '#F8FAFC' }}>
-                Registered SRMIST Campus Accounts
-              </h2>
-            </div>
-
-            <div style={{ overflowX: 'auto' }}>
-              <table style={{ width: '100%', borderCollapse: 'collapse', textAlign: 'left', fontSize: '14px' }}>
-                <thead>
-                  <tr style={{ borderBottom: '1px solid rgba(255, 255, 255, 0.08)', color: '#94A3B8' }}>
-                    <th style={{ padding: '14px 12px' }}>Username / NetID</th>
-                    <th style={{ padding: '14px 12px' }}>Campus Role</th>
-                    <th style={{ padding: '14px 12px' }}>Security Status</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {userList.map((user) => (
-                    <tr key={user.id || user.username} style={{ borderBottom: '1px solid rgba(255, 255, 255, 0.04)' }}>
-                      <td style={{ padding: '14px 12px', fontWeight: '700', color: '#F8FAFC' }}>
-                        {user.username}
-                      </td>
-                      <td style={{ padding: '14px 12px' }}>
-                        <Badge variant={user.role === 'super_admin' ? 'purple' : 'cyan'}>
-                          {user.role || 'user'}
-                        </Badge>
-                      </td>
-                      <td style={{ padding: '14px 12px', color: '#34D399', fontWeight: '600', fontSize: '13px' }}>
-                        Active Campus Credential
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          </GlassCard>
+          <section className="admin-section" aria-labelledby="admin-users-h">
+            <h2 id="admin-users-h">Accounts</h2>
+            {isLoading ? (
+              <Skeleton height={140} radius="16px" />
+            ) : userList.length === 0 ? (
+              <Card><EmptyState icon={Users} title="No accounts found" description="Registered accounts will be listed here." /></Card>
+            ) : (
+              <div className="table-wrap">
+                <table className="table admin-table">
+                  <thead>
+                    <tr><th scope="col">Account</th><th scope="col">Role</th></tr>
+                  </thead>
+                  <tbody>
+                    {userList.map((user) => (
+                      <tr key={user.id || user.username}>
+                        <td className="who">{user.username}</td>
+                        <td><Badge variant={user.role === 'super_admin' ? 'purple' : 'neutral'}>{user.role || 'user'}</Badge></td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </section>
         )}
-
       </div>
+
+      <Modal
+        open={!!confirmItem}
+        onClose={() => !isUpdating && setConfirmItem(null)}
+        title="Resolve this feedback?"
+        footer={(
+          <>
+            <Button variant="ghost" onClick={() => setConfirmItem(null)} disabled={isUpdating}>Cancel</Button>
+            <Button onClick={() => handleUpdateStatus(confirmItem.id, 'resolved')} loading={isUpdating} data-autofocus>Mark resolved</Button>
+          </>
+        )}
+      >
+        {confirmItem && (
+          <p>It will be marked as resolved for {confirmItem.user_email}: "{confirmItem.message}"</p>
+        )}
+      </Modal>
     </AppShell>
   );
 }

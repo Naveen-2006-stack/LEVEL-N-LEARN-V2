@@ -321,6 +321,9 @@ function createClientInstance(label) {
   return client;
 }
 
+let redisReadyResolve;
+export const redisReady = new Promise((resolve) => { redisReadyResolve = resolve; });
+
 try {
   realRedis = createClientInstance('main');
   realPub = createClientInstance('publisher');
@@ -333,30 +336,37 @@ try {
     realSub.connect(),
   ]).then(() => {
     isRedisConnected = true;
-    console.log('[Redis] ✅ Successfully connected to live Redis instance (Main, Pub, Sub)');
+    console.log('[Redis] Successfully connected to live Redis instance (Main, Pub, Sub)');
+    redisReadyResolve(true);
   }).catch((err) => {
     isRedisConnected = false;
     redisInitError = err;
     const safeError = err.message ? err.message.replace(/:[^:@]+@/, ':****@') : 'Connection failed';
     
+    redisReadyResolve(false);
+
     if (config.nodeEnv === 'production') {
-      console.error(`[Redis CRITICAL] ❌ Failed to connect to Redis in PRODUCTION mode: ${safeError}`);
-      console.error('[Redis CRITICAL] In-Memory fallback is strictly disabled in production.');
-      throw new Error(`Fatal Production Error: Live Redis required but unreachable (${safeError})`);
+      // Do NOT throw here: this runs inside a promise chain and would surface
+      // as an unhandled rejection that kills the process. Instead the proxy
+      // below rejects every Redis call in production and /health/ready
+      // reports 503 until Redis is reachable.
+      console.error(`[Redis CRITICAL] Failed to connect to Redis in PRODUCTION mode: ${safeError}`);
+      console.error('[Redis CRITICAL] In-Memory fallback is disabled in production.');
     } else {
-      console.warn(`[Redis] ⚠️ Live Redis unreachable (${safeError}).`);
-      console.warn('[Redis] 👉 Operating in Development Mode with In-Memory Mock Session Engine.');
+      console.warn(`[Redis] Live Redis unreachable (${safeError}).`);
+      console.warn('[Redis] Operating in Development Mode with In-Memory Mock Session Engine.');
     }
   });
 } catch (e) {
-  if (config.nodeEnv === 'production') {
-    throw e;
-  }
-  console.warn('[Redis] Initializer fallback triggered in development mode.');
+  redisReadyResolve(false);
+  console.warn('[Redis] Initializer failed; using in-memory fallback outside production.');
 }
 
 const redisProxyHandler = (targetInstance) => ({
   get(obj, prop) {
+    if (config.nodeEnv === 'production' && !isRedisConnected && typeof prop === 'string' && typeof inMemoryFallback[prop] === 'function') {
+      return async () => { throw new Error('Redis is unavailable'); };
+    }
     if (isRedisConnected && targetInstance && typeof targetInstance[prop] === 'function') {
       return targetInstance[prop].bind(targetInstance);
     }
@@ -402,4 +412,11 @@ export async function checkRedisHealth() {
     engine: 'in-memory-dev-mock',
     mode: config.nodeEnv,
   };
+}
+
+/** Closes live Redis connections (graceful shutdown). Safe to call repeatedly. */
+export async function closeRedis() {
+  const clients = [realRedis, realPub, realSub].filter(Boolean);
+  await Promise.allSettled(clients.map((c) => c.quit().catch(() => c.disconnect())));
+  isRedisConnected = false;
 }

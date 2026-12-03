@@ -1,803 +1,701 @@
-import React, { useState, useEffect, useRef } from 'react';
-import { motion, AnimatePresence } from 'framer-motion';
-import { 
-  X, Plus, Trash2, ArrowUp, ArrowDown, Image as ImageIcon, 
-  CheckCircle2, AlertCircle, Loader2, Save, HelpCircle, Sparkles, Upload
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  Plus, Trash2, ArrowUp, ArrowDown, Image as ImageIcon, Upload, Sparkles, Save,
+  ChevronDown, ChevronUp, Circle, CircleCheck, TriangleAlert,
 } from 'lucide-react';
-import { GlassCard, Badge } from './common/UIComponents.jsx';
+import {
+  Modal, Button, Card, Field, TextInput, TextArea, Select, Alert, Skeleton, Spinner, useToast,
+} from './common/UIComponents.jsx';
 import '../styles/globals.css';
+import '../styles/pages/editor.css';
 
 /**
- * QuizEditor Component - LevelNLearn (SRMIST Campus Edition)
- * Full-featured modal editor for manually created, AI-generated, and saved quizzes.
- * Supports title, description, questions, 4 options, correct answer selection,
- * difficulty tier, question reordering, image attachments (upload/URL), and deletion.
+ * QuizEditor - create or edit a quiz.
+ * Props (unchanged): quizId, isOpen, onClose, onQuizSaved(savedQuiz), currentUser.
+ * Desktop: question rail | editing canvas | settings. Phones: one column with
+ * the question list as a horizontal scroller.
  */
+
+const LETTERS = ['A', 'B', 'C', 'D'];
+const POINTS = { easy: 10, medium: 15, hard: 25 };
+const MAX_IMAGE_BYTES = 5 * 1024 * 1024;
+
+let uidCounter = 0;
+const uid = () => `q${Date.now().toString(36)}${(uidCounter += 1)}`;
+
+const blankQuestion = () => ({
+  uid: uid(),
+  question_text: '',
+  options: ['', '', '', ''],
+  correct_option: 0,
+  difficulty_tier: 'medium',
+  image_url: null,
+});
+
+const normalizeQuestion = (q) => {
+  const opts = Array.isArray(q.options) ? q.options.map((o) => String(o ?? '')) : [];
+  while (opts.length < 4) opts.push('');
+  return {
+    uid: uid(),
+    id: q.id,
+    question_text: q.question_text || '',
+    options: opts.slice(0, 4),
+    correct_option: Number.isInteger(q.correct_option) && q.correct_option >= 0 && q.correct_option < 4 ? q.correct_option : 0,
+    difficulty_tier: q.difficulty_tier || 'medium',
+    image_url: q.image_url || null,
+  };
+};
+
+const snapshot = (title, description, questions) => JSON.stringify({
+  title,
+  description,
+  questions: questions.map(({ question_text, options, correct_option, difficulty_tier, image_url }) => (
+    { question_text, options, correct_option, difficulty_tier, image_url }
+  )),
+});
+
+const filledCount = (q) => q.options.filter((o) => o.trim()).length;
+
+function validate(title, questions) {
+  const out = { title: '', questions: {}, list: [] };
+  if (!title.trim()) {
+    out.title = 'Give your quiz a title.';
+    out.list.push({ qi: null, text: 'Quiz title is required.' });
+  }
+  questions.forEach((q, i) => {
+    const e = {};
+    if (!q.question_text.trim()) {
+      e.text = 'Enter the question text.';
+      out.list.push({ qi: i, text: `Question ${i + 1} needs question text.` });
+    }
+    if (filledCount(q) < 2) {
+      e.options = 'Fill in at least two answer options.';
+      out.list.push({ qi: i, text: `Question ${i + 1} needs at least two answer options.` });
+    } else if (!q.options[q.correct_option]?.trim()) {
+      e.correct = 'Mark one filled-in option as the correct answer.';
+      out.list.push({ qi: i, text: `Question ${i + 1} needs one correct answer that has text.` });
+    }
+    if (e.text || e.options || e.correct) out.questions[i] = e;
+  });
+  return out;
+}
+
 export function QuizEditor({ quizId, isOpen, onClose, onQuizSaved, currentUser }) {
+  const toast = useToast();
+  const token = currentUser?.token;
+
+  const [activeId, setActiveId] = useState(quizId || null);
   const [isLoading, setIsLoading] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
-  const [errorMsg, setErrorMsg] = useState('');
-  const [successMsg, setSuccessMsg] = useState('');
+  const [loadError, setLoadError] = useState('');
+  const [saveError, setSaveError] = useState('');
+  const [showErrors, setShowErrors] = useState(false);
 
-  // Form State
   const [title, setTitle] = useState('');
   const [description, setDescription] = useState('');
-  const [questions, setQuestions] = useState([]);
-  
-  // Image URL prompt modal/popover state per question
-  const [urlInputIndex, setUrlInputIndex] = useState(null);
-  const [tempImageUrl, setTempImageUrl] = useState('');
-  const fileInputRef = useRef({});
+  const [questions, setQuestions] = useState([blankQuestion()]);
+  const [current, setCurrent] = useState(0);
+  const [baseline, setBaseline] = useState('');
+  const [confirmClose, setConfirmClose] = useState(false);
 
-  // Reset or load quiz data when opened
+  const [urlOpen, setUrlOpen] = useState(false);
+  const [tempImageUrl, setTempImageUrl] = useState('');
+  const [imageError, setImageError] = useState('');
+  const fileInputRef = useRef(null);
+  const radioRefs = useRef([]);
+  const summaryRef = useRef(null);
+  const loadSeq = useRef(0);
+
+  // AI panel
+  const [aiOpen, setAiOpen] = useState(false);
+  const [aiTopic, setAiTopic] = useState('');
+  const [aiNotes, setAiNotes] = useState('');
+  const [aiCount, setAiCount] = useState('5');
+  const [aiBusy, setAiBusy] = useState(false);
+  const [aiError, setAiError] = useState('');
+  const [aiConfirm, setAiConfirm] = useState(false);
+
+  const authHeaders = useMemo(() => (token ? { Authorization: `Bearer ${token}` } : {}), [token]);
+
+  const applyQuiz = useCallback((data) => {
+    const qs = (data.questions || []).map(normalizeQuestion);
+    if (qs.length === 0) qs.push(blankQuestion());
+    const t = data.title || '';
+    const d = data.description || '';
+    setTitle(t);
+    setDescription(d);
+    setQuestions(qs);
+    setCurrent(0);
+    setBaseline(snapshot(t, d, qs));
+  }, []);
+
+  const loadQuiz = useCallback(async (id) => {
+    const seq = ++loadSeq.current;
+    setIsLoading(true);
+    setLoadError('');
+    try {
+      const res = await fetch(`/api/quizzes/${id}?token=${encodeURIComponent(token || '')}`, { headers: authHeaders });
+      const result = await res.json();
+      if (!res.ok || !result.success || !result.data) throw new Error(result.error || 'The server could not return this quiz.');
+      if (seq !== loadSeq.current) return null;
+      applyQuiz(result.data);
+      return result.data;
+    } catch (err) {
+      if (seq === loadSeq.current) setLoadError(err.message || 'Could not reach the server.');
+      return null;
+    } finally {
+      if (seq === loadSeq.current) setIsLoading(false);
+    }
+  }, [token, authHeaders, applyQuiz]);
+
+  // Reset or load when opened
   useEffect(() => {
     if (!isOpen) {
-      setErrorMsg('');
-      setSuccessMsg('');
+      loadSeq.current += 1;
       return;
     }
-
+    setActiveId(quizId || null);
+    setSaveError('');
+    setShowErrors(false);
+    setConfirmClose(false);
+    setUrlOpen(false);
+    setImageError('');
+    setAiError('');
+    setAiConfirm(false);
+    setAiOpen(false);
+    setLoadError('');
     if (quizId) {
       loadQuiz(quizId);
     } else {
-      // New blank manual quiz
+      loadSeq.current += 1;
+      const first = [blankQuestion()];
       setTitle('');
       setDescription('');
-      setQuestions([
-        {
-          question_text: '',
-          options: ['', '', '', ''],
-          correct_option: 0,
-          difficulty_tier: 'medium',
-          image_url: null,
-        }
-      ]);
-      setErrorMsg('');
-      setSuccessMsg('');
+      setQuestions(first);
+      setCurrent(0);
+      setIsLoading(false);
+      setBaseline(snapshot('', '', first));
     }
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isOpen, quizId]);
 
-  // Load existing quiz from backend
-  const loadQuiz = async (id) => {
-    setIsLoading(true);
-    setErrorMsg('');
-    try {
-      const token = currentUser?.token;
-      const res = await fetch(`/api/quizzes/${id}?token=${encodeURIComponent(token || '')}`, {
-        headers: token ? { 'Authorization': `Bearer ${token}` } : {},
-      });
-      const result = await res.json();
+  const dirty = useMemo(() => isOpen && baseline !== '' && snapshot(title, description, questions) !== baseline,
+    [isOpen, baseline, title, description, questions]);
 
-      if (!res.ok || !result.success || !result.data) {
-        throw new Error(result.error || 'Failed to load quiz data');
-      }
+  // Warn on browser tab close while there are unsaved edits
+  useEffect(() => {
+    if (!isOpen || !dirty) return undefined;
+    const handler = (e) => { e.preventDefault(); e.returnValue = ''; };
+    window.addEventListener('beforeunload', handler);
+    return () => window.removeEventListener('beforeunload', handler);
+  }, [isOpen, dirty]);
 
-      const qData = result.data;
-      setTitle(qData.title || '');
-      setDescription(qData.description || '');
+  const errors = useMemo(() => validate(title, questions), [title, questions]);
+  const q = questions[Math.min(current, questions.length - 1)];
+  const qi = Math.min(current, questions.length - 1);
+  const qErr = (showErrors && errors.questions[qi]) || {};
+  const totalPoints = questions.reduce((sum, x) => sum + (POINTS[x.difficulty_tier] || POINTS.medium), 0);
 
-      const loadedQuestions = (qData.questions || []).map((q) => {
-        let opts = Array.isArray(q.options) ? [...q.options] : ['', '', '', ''];
-        while (opts.length < 4) opts.push('');
-        return {
-          id: q.id,
-          question_text: q.question_text || '',
-          options: opts.slice(0, 4),
-          correct_option: typeof q.correct_option === 'number' ? q.correct_option : 0,
-          difficulty_tier: q.difficulty_tier || 'medium',
-          image_url: q.image_url || null,
-        };
-      });
+  /* ---------- Mutators ---------- */
+  const patchQuestion = (index, patch) => setQuestions((prev) => prev.map((x, i) => (i === index ? { ...x, ...patch } : x)));
 
-      if (loadedQuestions.length === 0) {
-        loadedQuestions.push({
-          question_text: '',
-          options: ['', '', '', ''],
-          correct_option: 0,
-          difficulty_tier: 'medium',
-          image_url: null,
-        });
-      }
+  const setOption = (index, optIdx, value) => setQuestions((prev) => prev.map((x, i) => {
+    if (i !== index) return x;
+    const options = [...x.options];
+    options[optIdx] = value;
+    return { ...x, options };
+  }));
 
-      setQuestions(loadedQuestions);
-    } catch (err) {
-      setErrorMsg(`Failed to load quiz: ${err.message}`);
-    } finally {
-      setIsLoading(false);
-    }
+  const addQuestion = () => {
+    setQuestions((prev) => [...prev, blankQuestion()]);
+    setCurrent(questions.length);
+    setUrlOpen(false);
+    setImageError('');
   };
 
-  // Question mutators
-  const handleQuestionTextChange = (index, value) => {
-    setQuestions(prev => {
-      const updated = [...prev];
-      updated[index] = { ...updated[index], question_text: value };
-      return updated;
+  const deleteQuestion = (index) => {
+    if (questions.length <= 1) return;
+    setQuestions((prev) => prev.filter((_, i) => i !== index));
+    setCurrent((c) => Math.max(0, index <= c ? c - 1 : c));
+  };
+
+  const moveQuestion = (index, dir) => {
+    const target = index + dir;
+    if (target < 0 || target >= questions.length) return;
+    setQuestions((prev) => {
+      const next = [...prev];
+      [next[index], next[target]] = [next[target], next[index]];
+      return next;
     });
+    setCurrent(target);
   };
 
-  const handleOptionChange = (qIndex, optIndex, value) => {
-    setQuestions(prev => {
-      const updated = [...prev];
-      const newOpts = [...updated[qIndex].options];
-      newOpts[optIndex] = value;
-      updated[qIndex] = { ...updated[qIndex], options: newOpts };
-      return updated;
-    });
+  const selectQuestion = (i) => { setCurrent(i); setUrlOpen(false); setImageError(''); };
+
+  const onRadioKey = (e, optIdx) => {
+    let next = null;
+    if (e.key === 'ArrowDown' || e.key === 'ArrowRight') next = (optIdx + 1) % 4;
+    else if (e.key === 'ArrowUp' || e.key === 'ArrowLeft') next = (optIdx + 3) % 4;
+    if (next === null) return;
+    e.preventDefault();
+    patchQuestion(qi, { correct_option: next });
+    radioRefs.current[next]?.focus();
   };
 
-  const handleCorrectOptionChange = (qIndex, optIndex) => {
-    setQuestions(prev => {
-      const updated = [...prev];
-      updated[qIndex] = { ...updated[qIndex], correct_option: optIndex };
-      return updated;
-    });
-  };
-
-  const handleDifficultyChange = (qIndex, tier) => {
-    setQuestions(prev => {
-      const updated = [...prev];
-      updated[qIndex] = { ...updated[qIndex], difficulty_tier: tier };
-      return updated;
-    });
-  };
-
-  const handleAddQuestion = () => {
-    setQuestions(prev => [
-      ...prev,
-      {
-        question_text: '',
-        options: ['', '', '', ''],
-        correct_option: 0,
-        difficulty_tier: 'medium',
-        image_url: null,
-      }
-    ]);
-  };
-
-  const handleDeleteQuestion = (index) => {
-    if (questions.length <= 1) {
-      setErrorMsg('A quiz must have at least one question.');
-      return;
-    }
-    setQuestions(prev => prev.filter((_, idx) => idx !== index));
-  };
-
-  const handleMoveQuestion = (index, direction) => {
-    const targetIndex = index + direction;
-    if (targetIndex < 0 || targetIndex >= questions.length) return;
-    setQuestions(prev => {
-      const updated = [...prev];
-      const temp = updated[index];
-      updated[index] = updated[targetIndex];
-      updated[targetIndex] = temp;
-      return updated;
-    });
-  };
-
-  // Image handling
-  const handleFileUpload = (qIndex, e) => {
+  /* ---------- Images ---------- */
+  const handleFileUpload = (e) => {
     const file = e.target.files?.[0];
+    e.target.value = '';
     if (!file) return;
-
-    if (!file.type.startsWith('image/')) {
-      setErrorMsg('Please select a valid image file (PNG, JPG, WEBP, GIF).');
-      return;
-    }
-
-    if (file.size > 5 * 1024 * 1024) {
-      setErrorMsg('Image file size exceeds 5MB limit.');
-      return;
-    }
-
+    if (!file.type.startsWith('image/')) { setImageError('Choose an image file (PNG, JPG, WEBP or GIF).'); return; }
+    if (file.size > MAX_IMAGE_BYTES) { setImageError('That image is over 5 MB. Choose a smaller one.'); return; }
+    setImageError('');
+    const index = qi;
     const reader = new FileReader();
-    reader.onload = (loadEvent) => {
-      const dataUrl = loadEvent.target?.result;
-      if (typeof dataUrl === 'string') {
-        setQuestions(prev => {
-          const updated = [...prev];
-          updated[qIndex] = { ...updated[qIndex], image_url: dataUrl };
-          return updated;
-        });
-      }
+    reader.onload = (ev) => {
+      if (typeof ev.target?.result === 'string') patchQuestion(index, { image_url: ev.target.result });
     };
+    reader.onerror = () => setImageError('Could not read that file. Try another image.');
     reader.readAsDataURL(file);
   };
 
-  const handleApplyImageUrl = (qIndex) => {
-    if (!tempImageUrl.trim()) {
-      setUrlInputIndex(null);
+  const applyImageUrl = () => {
+    const url = tempImageUrl.trim();
+    if (!url) { setUrlOpen(false); return; }
+    if (!/^https?:\/\//i.test(url)) { setImageError('Enter a full address starting with http:// or https://.'); return; }
+    setImageError('');
+    patchQuestion(qi, { image_url: url });
+    setTempImageUrl('');
+    setUrlOpen(false);
+  };
+
+  /* ---------- Save ---------- */
+  const handleSave = async (e) => {
+    e?.preventDefault();
+    if (isSaving) return;
+    setSaveError('');
+    if (errors.list.length) {
+      setShowErrors(true);
+      requestAnimationFrame(() => summaryRef.current?.scrollIntoView?.({ block: 'nearest' }));
       return;
     }
-    setQuestions(prev => {
-      const updated = [...prev];
-      updated[qIndex] = { ...updated[qIndex], image_url: tempImageUrl.trim() };
-      return updated;
-    });
-    setTempImageUrl('');
-    setUrlInputIndex(null);
-  };
-
-  const handleRemoveImage = (qIndex) => {
-    setQuestions(prev => {
-      const updated = [...prev];
-      updated[qIndex] = { ...updated[qIndex], image_url: null };
-      return updated;
-    });
-    if (fileInputRef.current[qIndex]) {
-      fileInputRef.current[qIndex].value = '';
-    }
-  };
-
-  // Frontend Validation
-  const validateForm = () => {
-    if (!title.trim()) {
-      setErrorMsg('Quiz title is required.');
-      return false;
-    }
-    if (!questions || questions.length === 0) {
-      setErrorMsg('Quiz must contain at least one question.');
-      return false;
-    }
-
-    for (let i = 0; i < questions.length; i++) {
-      const q = questions[i];
-      if (!q.question_text.trim()) {
-        setErrorMsg(`Question ${i + 1} text cannot be empty.`);
-        return false;
-      }
-      if (!Array.isArray(q.options) || q.options.length < 2) {
-        setErrorMsg(`Question ${i + 1} must have options.`);
-        return false;
-      }
-      for (let j = 0; j < q.options.length; j++) {
-        if (!q.options[j].trim()) {
-          setErrorMsg(`Question ${i + 1}, Option ${String.fromCharCode(65 + j)} cannot be empty.`);
-          return false;
-        }
-      }
-      if (q.correct_option < 0 || q.correct_option >= q.options.length) {
-        setErrorMsg(`Question ${i + 1} must have a valid correct option selected.`);
-        return false;
-      }
-    }
-
-    return true;
-  };
-
-  // Save changes
-  const handleSaveQuiz = async (e) => {
-    e?.preventDefault();
-    setErrorMsg('');
-    setSuccessMsg('');
-
-    if (!validateForm()) return;
-
+    setShowErrors(false);
     setIsSaving(true);
     try {
-      const token = currentUser?.token;
       const payload = {
         token,
         title: title.trim(),
         description: description.trim(),
-        questions: questions.map(q => ({
-          question_text: q.question_text.trim(),
-          options: q.options.map(opt => opt.trim()),
-          correct_option: q.correct_option,
-          difficulty_tier: q.difficulty_tier || 'medium',
-          image_url: q.image_url || null,
-        })),
+        questions: questions.map((x) => {
+          // Drop blank options and re-point the correct answer at the kept list.
+          const kept = x.options.map((text, idx) => ({ text: text.trim(), idx })).filter((o) => o.text);
+          return {
+            question_text: x.question_text.trim(),
+            options: kept.map((o) => o.text),
+            correct_option: kept.findIndex((o) => o.idx === x.correct_option),
+            difficulty_tier: x.difficulty_tier || 'medium',
+            image_url: x.image_url || null,
+          };
+        }),
       };
-
-      const url = quizId ? `/api/quizzes/${quizId}` : '/api/quizzes';
-      const method = quizId ? 'PUT' : 'POST';
-
-      const res = await fetch(url, {
-        method,
-        headers: {
-          'Content-Type': 'application/json',
-          ...(token ? { 'Authorization': `Bearer ${token}` } : {}),
-        },
+      const res = await fetch(activeId ? `/api/quizzes/${activeId}` : '/api/quizzes', {
+        method: activeId ? 'PUT' : 'POST',
+        headers: { 'Content-Type': 'application/json', ...authHeaders },
         body: JSON.stringify(payload),
       });
-
       const result = await res.json();
-
-      if (!res.ok || !result.success) {
-        throw new Error(result.error || 'Failed to save quiz to database.');
-      }
-
-      setSuccessMsg(quizId ? 'Quiz updated successfully!' : 'Quiz created successfully!');
-      if (onQuizSaved) {
-        onQuizSaved(result.data);
-      }
-
-      setTimeout(() => {
-        onClose();
-      }, 1200);
+      if (!res.ok || !result.success) throw new Error(result.error || 'The server did not accept the quiz.');
+      toast.success(activeId ? 'Quiz updated successfully!' : 'Quiz created successfully!');
+      setBaseline(snapshot(title, description, questions));
+      onQuizSaved?.(result.data);
+      onClose?.();
     } catch (err) {
-      setErrorMsg(err.message || 'Server error saving quiz');
+      setSaveError(`${err.message || 'Could not reach the server.'} Your changes are still here. Check your connection and try saving again.`);
     } finally {
       setIsSaving(false);
     }
   };
 
-  if (!isOpen) return null;
+  /* ---------- Closing with unsaved changes ---------- */
+  const requestClose = () => {
+    if (isSaving) return;
+    if (dirty) { setConfirmClose(true); return; }
+    onClose?.();
+  };
+
+  /* ---------- AI generation ---------- */
+  const runGenerate = async () => {
+    setAiError('');
+    setAiConfirm(false);
+    setAiBusy(true);
+    try {
+      const res = await fetch('/api/quizzes/generate', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', ...authHeaders },
+        body: JSON.stringify({
+          token,
+          topic: aiTopic.trim(),
+          ...(aiNotes.trim() ? { lessonNotes: aiNotes.trim() } : {}),
+          numQuestions: parseInt(aiCount, 10),
+        }),
+      });
+      const result = await res.json().catch(() => ({}));
+      if (!res.ok || !result.success || !result.data?.quiz?.id) {
+        throw new Error(result.error || 'The AI service did not return a quiz.');
+      }
+      const newId = result.data.quiz.id;
+      // Open the generated quiz so every question can be edited before saving.
+      const loaded = await loadQuiz(newId);
+      if (!loaded) throw new Error('The quiz was generated but could not be opened. Find it in your quiz bank.');
+      setActiveId(newId);
+      setAiOpen(false);
+      setAiTopic('');
+      setAiNotes('');
+      onQuizSaved?.(result.data.quiz);
+      toast.success(`Generated ${result.data.questionCount ?? loaded.questions?.length ?? ''} questions. Review them, then save.`);
+    } catch (err) {
+      setAiError(`${err.message || 'Could not reach the server.'} If every AI provider is down, try again in a minute or write the questions yourself.`);
+    } finally {
+      setAiBusy(false);
+    }
+  };
+
+  const handleGenerate = (e) => {
+    e.preventDefault();
+    if (aiBusy || !aiTopic.trim()) return;
+    if (dirty && !aiConfirm) { setAiConfirm(true); return; }
+    runGenerate();
+  };
+
+  /* ---------- Render ---------- */
+  const footer = confirmClose ? (
+    <div className="qe-confirm" role="alertdialog" aria-label="Unsaved changes">
+      <p>You have unsaved changes. Close without saving?</p>
+      <Button variant="secondary" onClick={() => setConfirmClose(false)} data-autofocus>Keep editing</Button>
+      <Button variant="danger" onClick={() => { setConfirmClose(false); onClose?.(); }}>Discard changes</Button>
+    </div>
+  ) : (
+    <>
+      {dirty && <span className="qe-foot-note" role="status">Unsaved changes</span>}
+      <Button variant="secondary" onClick={requestClose} disabled={isSaving}>Cancel</Button>
+      <Button
+        id="quiz-editor-save-btn"
+        variant="primary"
+        icon={<Save size={18} aria-hidden="true" />}
+        loading={isSaving}
+        disabled={isLoading || !!loadError}
+        onClick={handleSave}
+      >
+        {isSaving ? 'Saving' : 'Save quiz'}
+      </Button>
+    </>
+  );
 
   return (
-    <div className="anti-cheat-blur-overlay quiz-editor-overlay" style={{ zIndex: 100, overflowY: 'auto', padding: '24px 16px' }}>
-      <motion.div
-        initial={{ scale: 0.95, opacity: 0 }}
-        animate={{ scale: 1, opacity: 1 }}
-        exit={{ scale: 0.95, opacity: 0 }}
-        style={{ width: '100%', maxWidth: '860px', margin: 'auto' }}
-      >
-        <GlassCard 
-          variant="highlight" 
-          className="flush quiz-editor-card"
-          style={{ 
-            border: '1.5px solid rgba(168, 85, 247, 0.45)', 
-            boxShadow: '0 0 45px rgba(124, 58, 237, 0.3)',
-            maxHeight: '90vh',
-            display: 'flex',
-            flexDirection: 'column',
-            padding: 0,
-            overflow: 'hidden'
-          }}
-        >
-          {/* HEADER */}
-          <div className="quiz-editor-section" style={{ padding: '20px 24px', borderBottom: '1px solid rgba(255, 255, 255, 0.1)', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '12px', background: 'rgba(15, 23, 42, 0.6)' }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-              <div style={{ flexShrink: 0, width: '36px', height: '36px', borderRadius: '10px', background: 'rgba(124, 58, 237, 0.25)', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#C084FC' }}>
-                <Sparkles className="w-5 h-5" />
-              </div>
-              <div>
-                <h2 style={{ fontSize: '20px', fontWeight: '800', color: '#F8FAFC' }}>
-                  {quizId ? 'Edit Quiz' : 'Create Manual Quiz'}
-                </h2>
-                <p style={{ color: '#94A3B8', fontSize: '12px' }}>
-                  {quizId ? 'Modify questions, answers, difficulty & images' : 'Author custom questions for your live arena'}
-                </p>
-              </div>
+    <Modal
+      open={isOpen}
+      onClose={requestClose}
+      title={quizId ? 'Edit Quiz' : 'Create Manual Quiz'}
+      size="lg"
+      className="qe-modal"
+      dismissOnBackdrop={false}
+      footer={footer}
+    >
+      {isLoading && !aiBusy ? (
+        <div className="qe-loading" role="status" aria-label="Loading quiz">
+          <Skeleton height={56} />
+          <Skeleton height={120} />
+          <Skeleton height={220} />
+        </div>
+      ) : loadError ? (
+        <Alert variant="error" title="Could not load this quiz">
+          {loadError}
+          <div style={{ marginTop: 10 }}>
+            <Button variant="secondary" size="sm" onClick={() => loadQuiz(activeId || quizId)}>Try again</Button>
+          </div>
+        </Alert>
+      ) : (
+        <form className="qe-layout" onSubmit={handleSave} noValidate>
+          {/* Question rail */}
+          <nav className="qe-rail" aria-label="Questions">
+            <div className="qe-rail-head">
+              <h3>Questions ({questions.length})</h3>
+              <Button id="add-question-btn" size="sm" variant="secondary" icon={<Plus size={16} aria-hidden="true" />} onClick={addQuestion}>
+                Add question
+              </Button>
             </div>
-
-            <button
-              onClick={onClose}
-              disabled={isSaving}
-              style={{ background: 'transparent', border: 'none', color: '#94A3B8', cursor: 'pointer', padding: '6px' }}
-            >
-              <X className="w-5 h-5" />
-            </button>
-          </div>
-
-          {/* SCROLLABLE BODY */}
-          <div className="quiz-editor-section" style={{ padding: '24px', overflowY: 'auto', flex: 1, display: 'flex', flexDirection: 'column', gap: '20px' }}>
-            
-            {/* ALERTS */}
-            {errorMsg && (
-              <div className="error-alert" style={{ margin: 0 }}>
-                <AlertCircle className="w-5 h-5 shrink-0 text-red-400" />
-                <span>{errorMsg}</span>
-              </div>
-            )}
-
-            {successMsg && (
-              <div className="error-alert" style={{ margin: 0, background: 'rgba(16, 185, 129, 0.15)', borderColor: 'rgba(16, 185, 129, 0.4)', color: '#34D399' }}>
-                <CheckCircle2 className="w-5 h-5 shrink-0 text-emerald-400" />
-                <span>{successMsg}</span>
-              </div>
-            )}
-
-            {isLoading ? (
-              <div style={{ textAlign: 'center', padding: '60px 0' }}>
-                <Loader2 className="w-10 h-10 animate-spin text-purple-400" style={{ margin: '0 auto 16px auto' }} />
-                <p style={{ color: '#94A3B8', fontSize: '14px' }}>Loading quiz from campus database...</p>
-              </div>
-            ) : (
-              <>
-                {/* QUIZ HEADER FIELDS */}
-                <div style={{ display: 'grid', gridTemplateColumns: '1fr', gap: '14px', background: 'rgba(15, 23, 42, 0.5)', padding: '16px', borderRadius: '14px', border: '1px solid rgba(255, 255, 255, 0.08)' }}>
-                  <div>
-                    <label style={{ display: 'block', fontSize: '13px', fontWeight: '700', color: '#E2E8F0', marginBottom: '6px' }}>
-                      Quiz Title <span style={{ color: '#EF4444' }}>*</span>
-                    </label>
-                    <input
-                      id="quiz-editor-title-input"
-                      type="text"
-                      placeholder="e.g. Operating Systems: Virtual Memory"
-                      value={title}
-                      onChange={(e) => setTitle(e.target.value)}
-                      style={{
-                        width: '100%',
-                        background: 'rgba(15, 23, 42, 0.85)',
-                        border: '1px solid rgba(255, 255, 255, 0.15)',
-                        borderRadius: '10px',
-                        padding: '12px 14px',
-                        color: '#F8FAFC',
-                        fontSize: '15px',
-                        fontWeight: '600',
-                        outline: 'none',
-                      }}
-                    />
-                  </div>
-
-                  <div>
-                    <label style={{ display: 'block', fontSize: '13px', fontWeight: '700', color: '#E2E8F0', marginBottom: '6px' }}>
-                      Description / Topic Notes
-                    </label>
-                    <textarea
-                      id="quiz-editor-desc-input"
-                      rows={2}
-                      placeholder="Brief context about this quiz set..."
-                      value={description}
-                      onChange={(e) => setDescription(e.target.value)}
-                      style={{
-                        width: '100%',
-                        background: 'rgba(15, 23, 42, 0.85)',
-                        border: '1px solid rgba(255, 255, 255, 0.15)',
-                        borderRadius: '10px',
-                        padding: '10px 14px',
-                        color: '#F8FAFC',
-                        fontSize: '13px',
-                        outline: 'none',
-                        resize: 'none',
-                      }}
-                    />
-                  </div>
-                </div>
-
-                {/* QUESTIONS SECTION */}
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '10px', marginTop: '8px' }}>
-                  <div style={{ display: 'flex', alignItems: 'baseline', flexWrap: 'wrap', columnGap: '8px', rowGap: '2px' }}>
-                    <h3 style={{ fontSize: '16px', fontWeight: '800', color: '#F8FAFC' }}>
-                      Questions ({questions.length})
-                    </h3>
-                    <span style={{ fontSize: '12px', color: '#94A3B8' }}>Click radio to set correct answer</span>
-                  </div>
-
-                  <button
-                    id="add-question-btn"
-                    type="button"
-                    onClick={handleAddQuestion}
-                    className="btn-glass"
-                    style={{ padding: '8px 14px', borderRadius: '10px', fontSize: '12px', display: 'flex', alignItems: 'center', gap: '6px', cursor: 'pointer' }}
-                  >
-                    <Plus className="w-3.5 h-3.5 text-purple-400" />
-                    <span>Add Question</span>
-                  </button>
-                </div>
-
-                {/* QUESTION CARDS */}
-                <div style={{ display: 'flex', flexDirection: 'column', gap: '18px' }}>
-                  {questions.map((q, qIdx) => (
-                    <div
-                      key={q.id || qIdx}
-                      data-testid={`question-item-${qIdx}`}
-                      style={{
-                        background: 'rgba(15, 23, 42, 0.75)',
-                        border: '1px solid rgba(255, 255, 255, 0.1)',
-                        borderRadius: '14px',
-                        padding: '18px',
-                        display: 'flex',
-                        flexDirection: 'column',
-                        gap: '14px',
-                      }}
+            <ul className="qe-rail-list">
+              {questions.map((item, i) => {
+                const bad = showErrors && errors.questions[i];
+                const label = item.question_text.trim() || 'Untitled question';
+                return (
+                  <li key={item.uid} style={{ display: 'contents' }}>
+                    <button
+                      type="button"
+                      className={`qe-chip${bad ? ' has-error' : ''}`}
+                      aria-current={i === qi ? 'true' : undefined}
+                      aria-label={`Question ${i + 1}: ${label}${bad ? ', needs attention' : ''}`}
+                      onClick={() => selectQuestion(i)}
                     >
-                      {/* CARD BAR */}
-                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '10px' }}>
-                        <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-                          <span style={{ background: '#7C3AED', color: 'white', width: '26px', height: '26px', borderRadius: '8px', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: '13px', fontWeight: '800' }}>
-                            {qIdx + 1}
-                          </span>
-                          <span style={{ fontSize: '13px', fontWeight: '700', color: '#C084FC' }}>
-                            Question {qIdx + 1}
-                          </span>
-                        </div>
+                      <span className="qe-chip-n" aria-hidden="true">{i + 1}</span>
+                      <span className="qe-chip-t" aria-hidden="true">{label}</span>
+                      {bad && <span className="qe-chip-flag" aria-hidden="true"><TriangleAlert size={16} /></span>}
+                    </button>
+                  </li>
+                );
+              })}
+            </ul>
+          </nav>
 
-                        <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                          {/* DIFFICULTY SELECTOR */}
-                          <select
-                            value={q.difficulty_tier}
-                            onChange={(e) => handleDifficultyChange(qIdx, e.target.value)}
-                            style={{
-                              background: 'rgba(15, 23, 42, 0.9)',
-                              border: '1px solid rgba(255, 255, 255, 0.15)',
-                              borderRadius: '8px',
-                              padding: '5px 10px',
-                              color: '#F8FAFC',
-                              fontSize: '12px',
-                              outline: 'none',
-                            }}
-                          >
-                            <option value="easy">Easy (10 AP)</option>
-                            <option value="medium">Medium (15 AP)</option>
-                            <option value="hard">Hard (25 AP)</option>
-                          </select>
-
-                          {/* REORDER UP */}
-                          <button
-                            type="button"
-                            onClick={() => handleMoveQuestion(qIdx, -1)}
-                            disabled={qIdx === 0}
-                            style={{ background: 'rgba(255, 255, 255, 0.05)', border: 'none', color: qIdx === 0 ? '#475569' : '#94A3B8', borderRadius: '6px', padding: '6px', cursor: qIdx === 0 ? 'not-allowed' : 'pointer' }}
-                            title="Move Up"
-                          >
-                            <ArrowUp className="w-3.5 h-3.5" />
-                          </button>
-
-                          {/* REORDER DOWN */}
-                          <button
-                            type="button"
-                            onClick={() => handleMoveQuestion(qIdx, 1)}
-                            disabled={qIdx === questions.length - 1}
-                            style={{ background: 'rgba(255, 255, 255, 0.05)', border: 'none', color: qIdx === questions.length - 1 ? '#475569' : '#94A3B8', borderRadius: '6px', padding: '6px', cursor: qIdx === questions.length - 1 ? 'not-allowed' : 'pointer' }}
-                            title="Move Down"
-                          >
-                            <ArrowDown className="w-3.5 h-3.5" />
-                          </button>
-
-                          {/* DELETE QUESTION */}
-                          <button
-                            type="button"
-                            onClick={() => handleDeleteQuestion(qIdx)}
-                            disabled={questions.length <= 1}
-                            style={{ background: 'rgba(239, 68, 68, 0.1)', border: '1px solid rgba(239, 68, 68, 0.3)', color: questions.length <= 1 ? '#475569' : '#EF4444', borderRadius: '6px', padding: '6px', cursor: questions.length <= 1 ? 'not-allowed' : 'pointer' }}
-                            title="Delete Question"
-                          >
-                            <Trash2 className="w-3.5 h-3.5" />
-                          </button>
-                        </div>
-                      </div>
-
-                      {/* QUESTION TEXT INPUT */}
-                      <div>
-                        <input
-                          type="text"
-                          placeholder={`Enter statement for Question ${qIdx + 1}...`}
-                          value={q.question_text}
-                          onChange={(e) => handleQuestionTextChange(qIdx, e.target.value)}
-                          style={{
-                            width: '100%',
-                            background: 'rgba(15, 23, 42, 0.9)',
-                            border: '1px solid rgba(255, 255, 255, 0.12)',
-                            borderRadius: '10px',
-                            padding: '12px 14px',
-                            color: '#F8FAFC',
-                            fontSize: '14px',
-                            outline: 'none',
-                          }}
-                        />
-                      </div>
-
-                      {/* QUESTION IMAGE SECTION */}
-                      <div style={{ background: 'rgba(0, 0, 0, 0.25)', padding: '12px 14px', borderRadius: '10px', border: '1px solid rgba(255, 255, 255, 0.06)' }}>
-                        {q.image_url ? (
-                          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '12px' }}>
-                            <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
-                              <img
-                                src={q.image_url}
-                                alt={`Question ${qIdx + 1} Preview`}
-                                style={{ width: '60px', height: '60px', objectFit: 'cover', borderRadius: '8px', border: '1px solid rgba(255, 255, 255, 0.2)' }}
-                              />
-                              <div>
-                                <span style={{ fontSize: '13px', fontWeight: '700', color: '#F8FAFC', display: 'block' }}>
-                                  Attached Image
-                                </span>
-                                <span style={{ fontSize: '11px', color: '#34D399' }}>
-                                  ✓ Visual attached to question
-                                </span>
-                              </div>
-                            </div>
-
-                            <div style={{ display: 'flex', gap: '8px' }}>
-                              {/* REPLACE IMAGE */}
-                              <input
-                                type="file"
-                                accept="image/*"
-                                style={{ display: 'none' }}
-                                ref={el => fileInputRef.current[qIdx] = el}
-                                onChange={(e) => handleFileUpload(qIdx, e)}
-                              />
-                              <button
-                                type="button"
-                                onClick={() => fileInputRef.current[qIdx]?.click()}
-                                className="btn-glass"
-                                style={{ padding: '6px 12px', fontSize: '11px', borderRadius: '8px' }}
-                              >
-                                Replace Image
-                              </button>
-
-                              {/* REMOVE IMAGE */}
-                              <button
-                                type="button"
-                                onClick={() => handleRemoveImage(qIdx)}
-                                style={{ background: 'rgba(239, 68, 68, 0.12)', border: '1px solid rgba(239, 68, 68, 0.3)', color: '#EF4444', padding: '6px 12px', fontSize: '11px', borderRadius: '8px', cursor: 'pointer' }}
-                              >
-                                Remove
-                              </button>
-                            </div>
-                          </div>
-                        ) : (
-                          <div>
-                            {urlInputIndex === qIdx ? (
-                              <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
-                                <input
-                                  type="url"
-                                  placeholder="Paste image URL (https://...)"
-                                  value={tempImageUrl}
-                                  onChange={(e) => setTempImageUrl(e.target.value)}
-                                  style={{
-                                    flex: 1,
-                                    background: 'rgba(15, 23, 42, 0.9)',
-                                    border: '1px solid rgba(255, 255, 255, 0.15)',
-                                    borderRadius: '8px',
-                                    padding: '8px 12px',
-                                    color: '#F8FAFC',
-                                    fontSize: '12px',
-                                    outline: 'none',
-                                  }}
-                                />
-                                <button
-                                  type="button"
-                                  onClick={() => handleApplyImageUrl(qIdx)}
-                                  className="btn-green-action"
-                                  style={{ padding: '8px 14px', fontSize: '12px', borderRadius: '8px' }}
-                                >
-                                  Apply
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() => { setUrlInputIndex(null); setTempImageUrl(''); }}
-                                  style={{ background: 'transparent', border: 'none', color: '#94A3B8', fontSize: '12px', cursor: 'pointer' }}
-                                >
-                                  Cancel
-                                </button>
-                              </div>
-                            ) : (
-                              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '8px' }}>
-                                <div style={{ display: 'flex', alignItems: 'center', gap: '6px', color: '#94A3B8', fontSize: '12px' }}>
-                                  <ImageIcon className="w-4 h-4 text-purple-400" />
-                                  <span>No image attached</span>
-                                </div>
-                                <div style={{ display: 'flex', gap: '8px' }}>
-                                  <input
-                                    type="file"
-                                    accept="image/*"
-                                    style={{ display: 'none' }}
-                                    ref={el => fileInputRef.current[qIdx] = el}
-                                    onChange={(e) => handleFileUpload(qIdx, e)}
-                                  />
-                                  <button
-                                    type="button"
-                                    onClick={() => fileInputRef.current[qIdx]?.click()}
-                                    className="btn-glass"
-                                    style={{ padding: '6px 12px', fontSize: '11px', borderRadius: '8px', display: 'flex', alignItems: 'center', gap: '4px' }}
-                                  >
-                                    <Upload className="w-3 h-3" />
-                                    <span>Upload File</span>
-                                  </button>
-                                  <button
-                                    type="button"
-                                    onClick={() => { setUrlInputIndex(qIdx); setTempImageUrl(''); }}
-                                    className="btn-glass"
-                                    style={{ padding: '6px 12px', fontSize: '11px', borderRadius: '8px' }}
-                                  >
-                                    Paste URL
-                                  </button>
-                                </div>
-                              </div>
-                            )}
-                          </div>
-                        )}
-                      </div>
-
-                      {/* 4 OPTIONS GRID */}
-                      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(280px, 100%), 1fr))', gap: '10px' }}>
-                        {q.options.map((opt, optIdx) => {
-                          const isCorrect = q.correct_option === optIdx;
-                          return (
-                            <div
-                              key={optIdx}
-                              style={{
-                                display: 'flex',
-                                alignItems: 'center',
-                                gap: '8px',
-                                background: isCorrect ? 'rgba(16, 185, 129, 0.12)' : 'rgba(15, 23, 42, 0.85)',
-                                border: `1px solid ${isCorrect ? 'rgba(16, 185, 129, 0.45)' : 'rgba(255, 255, 255, 0.1)'}`,
-                                borderRadius: '10px',
-                                padding: '8px 12px',
-                                transition: 'all 0.2s ease',
-                              }}
-                            >
-                              {/* CORRECT RADIO TOGGLE */}
-                              <button
-                                type="button"
-                                onClick={() => handleCorrectOptionChange(qIdx, optIdx)}
-                                style={{
-                                  width: '24px',
-                                  height: '24px',
-                                  borderRadius: '50%',
-                                  background: isCorrect ? '#10B981' : '#1E293B',
-                                  border: `1.5px solid ${isCorrect ? '#34D399' : 'rgba(255, 255, 255, 0.3)'}`,
-                                  display: 'flex',
-                                  alignItems: 'center',
-                                  justifyContent: 'center',
-                                  color: '#0F172A',
-                                  fontSize: '11px',
-                                  fontWeight: '900',
-                                  cursor: 'pointer',
-                                  flexShrink: 0,
-                                }}
-                                title="Mark as correct answer"
-                              >
-                                {['A', 'B', 'C', 'D'][optIdx]}
-                              </button>
-
-                              <input
-                                type="text"
-                                placeholder={`Option ${['A', 'B', 'C', 'D'][optIdx]}...`}
-                                value={opt}
-                                onChange={(e) => handleOptionChange(qIdx, optIdx, e.target.value)}
-                                style={{
-                                  flex: 1,
-                                  background: 'transparent',
-                                  border: 'none',
-                                  color: '#F8FAFC',
-                                  fontSize: '13px',
-                                  outline: 'none',
-                                }}
-                              />
-
-                              {isCorrect && (
-                                <Badge variant="green">CORRECT</Badge>
-                              )}
-                            </div>
-                          );
-                        })}
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              </>
+          {/* Canvas */}
+          <div className="qe-canvas">
+            {showErrors && errors.list.length > 0 && (
+              <div ref={summaryRef} className="qe-summary">
+                <Alert variant="error" title={`Fix ${errors.list.length} ${errors.list.length === 1 ? 'problem' : 'problems'} before saving`}>
+                  <ul>
+                    {errors.list.map((item, i) => (
+                      <li key={i}>
+                        {item.qi === null
+                          ? <button type="button" onClick={() => document.getElementById('quiz-editor-title-input')?.focus()}>{item.text}</button>
+                          : <button type="button" onClick={() => selectQuestion(item.qi)}>{item.text}</button>}
+                      </li>
+                    ))}
+                  </ul>
+                </Alert>
+              </div>
             )}
-          </div>
+            {saveError && <Alert variant="error" title="Could not save">{saveError}</Alert>}
 
-          {/* FOOTER ACTIONS */}
-          <div className="quiz-editor-section quiz-editor-footer" style={{ padding: '16px 24px', borderTop: '1px solid rgba(255, 255, 255, 0.1)', display: 'flex', justifyContent: 'flex-end', gap: '12px', background: 'rgba(15, 23, 42, 0.8)' }}>
-            <button
-              type="button"
-              onClick={onClose}
-              disabled={isSaving}
-              className="btn-glass"
-              style={{ padding: '10px 20px', borderRadius: '10px', fontSize: '13px' }}
-            >
-              Cancel
-            </button>
-
-            <button
-              id="quiz-editor-save-btn"
-              type="button"
-              onClick={handleSaveQuiz}
-              disabled={isSaving || isLoading}
-              className="btn-primary-gradient"
-              style={{ padding: '10px 24px', borderRadius: '10px', fontSize: '13px', display: 'flex', alignItems: 'center', gap: '8px' }}
-            >
-              {isSaving ? (
-                <>
-                  <Loader2 className="w-4 h-4 animate-spin" />
-                  <span>Saving to Database...</span>
-                </>
-              ) : (
-                <>
-                  <Save className="w-4 h-4" />
-                  <span>Save Quiz</span>
-                </>
+            {/* AI generation */}
+            <Card variant="sheet" className="qe-ai">
+              <button
+                type="button"
+                className="qe-ai-toggle"
+                aria-expanded={aiOpen}
+                aria-controls="qe-ai-panel"
+                onClick={() => setAiOpen((o) => !o)}
+              >
+                <span style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                  <Sparkles size={20} aria-hidden="true" />
+                  <span><strong>Generate questions with AI</strong><br /><span className="small">Give a topic or paste notes and review the draft.</span></span>
+                </span>
+                {aiOpen ? <ChevronUp size={20} aria-hidden="true" /> : <ChevronDown size={20} aria-hidden="true" />}
+              </button>
+              {aiOpen && (
+                <div id="qe-ai-panel" className="qe-ai">
+                  <div className="qe-ai-grid">
+                    <TextInput
+                      label="Topic"
+                      placeholder="e.g. Virtual memory and paging"
+                      value={aiTopic}
+                      onChange={(e) => setAiTopic(e.target.value)}
+                      disabled={aiBusy}
+                    />
+                    <Select label="Number of questions" value={aiCount} onChange={(e) => setAiCount(e.target.value)} disabled={aiBusy}>
+                      {['3', '5', '8', '10', '15'].map((n) => <option key={n} value={n}>{n}</option>)}
+                    </Select>
+                    <div className="span-2">
+                      <TextArea
+                        label="Notes (optional)"
+                        hint="Paste lecture notes or source text for questions that match your material."
+                        value={aiNotes}
+                        onChange={(e) => setAiNotes(e.target.value)}
+                        disabled={aiBusy}
+                        rows={4}
+                      />
+                    </div>
+                  </div>
+                  {aiError && <Alert variant="error" title="Could not generate questions">{aiError}</Alert>}
+                  {aiConfirm && (
+                    <Alert variant="warning" title="Replace the quiz you are editing?">
+                      Generating opens a new quiz here and your unsaved changes will be lost.
+                    </Alert>
+                  )}
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
+                    <Button
+                      type="button"
+                      variant="highlight"
+                      icon={<Sparkles size={18} aria-hidden="true" />}
+                      loading={aiBusy}
+                      disabled={!aiTopic.trim()}
+                      onClick={handleGenerate}
+                    >
+                      {aiConfirm ? 'Replace and generate' : 'Generate'}
+                    </Button>
+                    {aiConfirm && <Button type="button" variant="ghost" onClick={() => setAiConfirm(false)}>Cancel</Button>}
+                    {aiBusy && (
+                      <span className="qe-progress" role="status">
+                        <Spinner label="Generating" /> Writing your questions. This can take up to a minute.
+                      </span>
+                    )}
+                  </div>
+                </div>
               )}
-            </button>
+            </Card>
+
+            {/* Quiz details */}
+            <Card className="qe-block">
+              <TextInput
+                id="quiz-editor-title-input"
+                label="Quiz title"
+                required
+                placeholder="e.g. Operating Systems: Virtual Memory"
+                value={title}
+                onChange={(e) => setTitle(e.target.value)}
+                error={showErrors ? errors.title : ''}
+                type="text"
+              />
+              <TextArea
+                id="quiz-editor-desc-input"
+                label="Description"
+                placeholder="Brief context about this quiz"
+                rows={2}
+                value={description}
+                onChange={(e) => setDescription(e.target.value)}
+              />
+            </Card>
+
+            {/* Current question */}
+            <Card className="qe-block" data-testid={`question-item-${qi}`}>
+              <div className="qe-qhead">
+                <h3>Question {qi + 1}</h3>
+                <div className="qe-tools">
+                  <Button variant="secondary" size="sm" className="btn-icon" aria-label="Move question up" title="Move up"
+                    disabled={qi === 0} onClick={() => moveQuestion(qi, -1)} icon={<ArrowUp size={18} aria-hidden="true" />} />
+                  <Button variant="secondary" size="sm" className="btn-icon" aria-label="Move question down" title="Move down"
+                    disabled={qi === questions.length - 1} onClick={() => moveQuestion(qi, 1)} icon={<ArrowDown size={18} aria-hidden="true" />} />
+                  <Button variant="danger" size="sm" className="btn-icon" aria-label="Delete question" title="Delete question"
+                    disabled={questions.length <= 1} onClick={() => deleteQuestion(qi)} icon={<Trash2 size={18} aria-hidden="true" />} />
+                </div>
+              </div>
+
+              <TextInput
+                label="Question"
+                type="text"
+                required
+                placeholder={`Enter statement for Question ${qi + 1}...`}
+                value={q.question_text}
+                onChange={(e) => patchQuestion(qi, { question_text: e.target.value })}
+                error={qErr.text}
+              />
+
+              {/* Image */}
+              <div className="qe-image">
+                {q.image_url ? (
+                  <>
+                    <div className="qe-image-row">
+                      <span style={{ display: 'flex', alignItems: 'center', gap: 8, fontWeight: 700 }}>
+                        <ImageIcon size={18} aria-hidden="true" /> Attached Image
+                      </span>
+                      <Button variant="ghost" size="sm" onClick={() => patchQuestion(qi, { image_url: null })}>Remove image</Button>
+                    </div>
+                    <img src={q.image_url} alt={`Attached to question ${qi + 1}`} />
+                  </>
+                ) : urlOpen ? (
+                  <div className="qe-url">
+                    <input
+                      className="input"
+                      type="url"
+                      aria-label="Image address"
+                      placeholder="Paste image URL (https://...)"
+                      value={tempImageUrl}
+                      onChange={(e) => setTempImageUrl(e.target.value)}
+                      onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); applyImageUrl(); } }}
+                    />
+                    <Button variant="primary" size="sm" onClick={applyImageUrl}>Apply</Button>
+                    <Button variant="ghost" size="sm" onClick={() => { setUrlOpen(false); setTempImageUrl(''); setImageError(''); }}>Cancel</Button>
+                  </div>
+                ) : (
+                  <div className="qe-image-row">
+                    <span className="small" style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                      <ImageIcon size={18} aria-hidden="true" /> No image attached
+                    </span>
+                    <div className="qe-actions">
+                      <input ref={fileInputRef} type="file" accept="image/*" hidden onChange={handleFileUpload} />
+                      <Button variant="secondary" size="sm" icon={<Upload size={16} aria-hidden="true" />} onClick={() => fileInputRef.current?.click()}>Upload file</Button>
+                      <Button variant="secondary" size="sm" onClick={() => { setUrlOpen(true); setTempImageUrl(''); setImageError(''); }}>Paste URL</Button>
+                    </div>
+                  </div>
+                )}
+                {imageError && <p className="field-error" role="alert">{imageError}</p>}
+              </div>
+
+              {/* Answer options */}
+              <fieldset className="qe-opts">
+                <legend>Answer options</legend>
+                <div role="radiogroup" aria-label={`Correct answer for question ${qi + 1}`} className="qe-opts">
+                  {LETTERS.map((letter, optIdx) => {
+                    const checked = q.correct_option === optIdx;
+                    const lower = letter.toLowerCase();
+                    return (
+                      <div className="qe-opt" key={letter}>
+                        <span className={`qe-bubble opt-${lower}`} aria-hidden="true">{letter}</span>
+                        <input
+                          className="input"
+                          type="text"
+                          aria-label={`Option ${letter}`}
+                          placeholder={`Option ${letter}`}
+                          value={q.options[optIdx]}
+                          onChange={(e) => setOption(qi, optIdx, e.target.value)}
+                          aria-invalid={qErr.options && !q.options[optIdx].trim() ? true : undefined}
+                        />
+                        <button
+                          type="button"
+                          role="radio"
+                          ref={(el) => { radioRefs.current[optIdx] = el; }}
+                          className="qe-radio"
+                          aria-checked={checked}
+                          aria-label={`Mark option ${letter} as correct`}
+                          title="Mark as correct answer"
+                          tabIndex={checked ? 0 : -1}
+                          onClick={() => patchQuestion(qi, { correct_option: optIdx })}
+                          onKeyDown={(ev) => onRadioKey(ev, optIdx)}
+                        >
+                          {checked ? <CircleCheck aria-hidden="true" /> : <Circle aria-hidden="true" />}
+                          <span className="qe-radio-t">{checked ? 'Correct' : 'Mark correct'}</span>
+                        </button>
+                      </div>
+                    );
+                  })}
+                </div>
+                {(qErr.options || qErr.correct) && (
+                  <p className="field-error" role="alert">
+                    <TriangleAlert size={16} aria-hidden="true" style={{ flex: 'none', marginTop: 2 }} />
+                    {qErr.options || qErr.correct}
+                  </p>
+                )}
+                <p className="field-hint">Leave an option blank to use fewer than four. Exactly one option is the correct answer.</p>
+              </fieldset>
+            </Card>
           </div>
-        </GlassCard>
-      </motion.div>
-    </div>
+
+          {/* Settings */}
+          <aside className="qe-side" aria-label="Question settings">
+            <Card>
+              <h3>Points</h3>
+              <Select
+                label="Difficulty"
+                hint="Harder questions earn more points."
+                value={q.difficulty_tier}
+                onChange={(e) => patchQuestion(qi, { difficulty_tier: e.target.value })}
+              >
+                <option value="easy">Easy (10 pts)</option>
+                <option value="medium">Medium (15 pts)</option>
+                <option value="hard">Hard (25 pts)</option>
+              </Select>
+            </Card>
+            <Card>
+              <h3>Quiz summary</h3>
+              <dl className="qe-stats">
+                <dt>Questions</dt><dd className="num">{questions.length}</dd>
+                <dt>Total points</dt><dd className="num">{totalPoints}</dd>
+                <dt>With images</dt><dd className="num">{questions.filter((x) => x.image_url).length}</dd>
+              </dl>
+            </Card>
+          </aside>
+        </form>
+      )}
+    </Modal>
   );
 }
 

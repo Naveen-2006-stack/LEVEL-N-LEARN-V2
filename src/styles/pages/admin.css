@@ -1,0 +1,13 @@
+.admin-page { display: flex; flex-direction: column; gap: 24px; }
+.admin-head { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 12px; }
+.admin-title { display: flex; align-items: center; gap: 12px; min-width: 0; }
+.admin-title h1 { margin: 0; font-size: clamp(24px, 4vw, 32px); }
+.admin-stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(240px, 100%), 1fr)); gap: 16px; }
+.admin-tabs { max-width: 520px; }
+.admin-section { display: flex; flex-direction: column; gap: 12px; }
+.admin-section h2 { margin: 0; font-size: 20px; }
+.admin-table { min-width: 560px; }
+.admin-table .msg { min-width: 240px; max-width: 520px; }
+.admin-table .when { white-space: nowrap; color: var(--muted); }
+.admin-table .who { overflow-wrap: anywhere; font-weight: 700; }
+.admin-note { color: var(--muted); font-size: 14px; }

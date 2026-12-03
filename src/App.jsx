@@ -1,5 +1,5 @@
 import React from 'react';
-import { BrowserRouter, Routes, Route, useParams, useNavigate, Navigate } from 'react-router-dom';
+import { BrowserRouter, Routes, Route, useParams, Navigate } from 'react-router-dom';
 import LandingPage from './components/LandingPage.jsx';
 import HostDashboard from './components/HostDashboard.jsx';
 import SuperAdminConsole from './components/SuperAdminConsole.jsx';
@@ -48,47 +48,11 @@ function RequireAdmin({ children }) {
  */
 function ArenaWrapper() {
   const { roomPin } = useParams();
-  const navigate = useNavigate();
+  const [status, setStatus] = React.useState('CONNECTING');
 
   return (
-    <AppShell>
-      <div className="page-container arena-page" style={{ maxWidth: '1100px', margin: '0 auto', padding: '24px 20px 60px 20px' }}>
-        <div
-          style={{
-            display: 'flex',
-            justifyContent: 'space-between',
-            alignItems: 'center',
-            marginBottom: '20px',
-            flexWrap: 'wrap',
-            gap: '12px',
-          }}
-        >
-          <button
-            onClick={() => navigate('/dashboard')}
-            className="btn-glass"
-            style={{ padding: '8px 16px', borderRadius: '10px', fontSize: '13px', cursor: 'pointer' }}
-          >
-            ← Back to Dashboard
-          </button>
-          
-          <div
-            style={{
-              color: '#34D399',
-              fontWeight: '800',
-              fontSize: '13px',
-              background: 'rgba(16, 185, 129, 0.12)',
-              padding: '6px 16px',
-              borderRadius: '9999px',
-              border: '1px solid rgba(16, 185, 129, 0.3)',
-              letterSpacing: '0.05em',
-            }}
-          >
-            LIVE ROOM PIN: {roomPin}
-          </div>
-        </div>
-
-        <Arena roomPin={roomPin} />
-      </div>
+    <AppShell connectionStatus={status}>
+      <Arena roomPin={roomPin} onStatusChange={setStatus} />
     </AppShell>
   );
 }

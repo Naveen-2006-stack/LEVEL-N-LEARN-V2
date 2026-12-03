@@ -6,7 +6,7 @@ export async function generateWithGroq(prompt, jsonSchemaHint) {
     throw new Error('Groq API Key is not configured or is a placeholder.');
   }
 
-  const groq = new Groq({ apiKey: config.llm.groqApiKey });
+  const groq = new Groq({ apiKey: config.llm.groqApiKey, timeout: 20000, maxRetries: 0 });
 
   const systemMessage = `You are an expert educational quiz generator. 
 Generate a high-quality quiz based on the user text. 

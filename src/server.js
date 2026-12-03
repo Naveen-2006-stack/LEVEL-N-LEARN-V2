@@ -1,105 +1,201 @@
 import Fastify from 'fastify';
 import fastifyCors from '@fastify/cors';
+import fastifyHelmet from '@fastify/helmet';
+import fastifyRateLimit from '@fastify/rate-limit';
 import fastifyStatic from '@fastify/static';
 import path from 'path';
 import fs from 'fs';
 import { fileURLToPath } from 'url';
 import { config } from './config/env.js';
+import { supabase } from './config/supabase.js';
 import { quizRoutes } from './routes/quizRoutes.js';
 import { gameRoutes } from './routes/gameRoutes.js';
-import { checkRedisHealth } from './config/redis.js';
+import { checkRedisHealth, closeRedis, redisReady } from './config/redis.js';
+import { rateLimits } from './utils/rateLimits.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
+// Never log credentials: strip auth headers/cookies and ?token= query values.
+const redactUrl = (url = '') => url.replace(/([?&](?:token|key|apikey|api_key|access_token)=)[^&]*/gi, '$1[REDACTED]');
+
 // 1. Initialize Fastify Server
 const server = Fastify({
   logger: {
-    level: config.nodeEnv === 'development' ? 'info' : 'warn',
+    level: config.logLevel,
+    redact: {
+      paths: ['req.headers.authorization', 'req.headers.cookie', 'res.headers["set-cookie"]'],
+      censor: '[REDACTED]',
+    },
+    serializers: {
+      req(req) {
+        return { method: req.method, url: redactUrl(req.url), host: req.headers?.host, remoteAddress: req.ip };
+      },
+    },
+  },
+  bodyLimit: 1024 * 1024, // 1 MiB: largest legitimate payload is a ~100-question quiz
+  requestTimeout: 30000,
+  connectionTimeout: 35000,
+  trustProxy: config.trustProxy, // required for correct client IPs behind Vercel / a load balancer
+});
+
+// 2. Security plugins
+// Helmet: the API returns JSON only, so a locked-down CSP is correct here. The
+// SPA's CSP (Google Fonts, Tailwind CDN, Supabase) is sent by Vercel via vercel.json
+// headers, or by the static handler below when self-hosting.
+await server.register(fastifyHelmet, {
+  contentSecurityPolicy: false,
+  crossOriginResourcePolicy: { policy: 'cross-origin' }, // API is fetched cross-origin by the SPA
+  hsts: config.isProd ? undefined : false,
+});
+
+const supabaseOrigin = (() => { try { return new URL(config.supabase.url).origin; } catch { return ''; } })();
+const spaCsp = [
+  "default-src 'self'",
+  "script-src 'self' 'unsafe-inline' https://cdn.tailwindcss.com",
+  "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
+  "font-src 'self' https://fonts.gstatic.com data:",
+  "img-src 'self' data: blob: https:",
+  `connect-src 'self' ${supabaseOrigin} ${supabaseOrigin.replace(/^http/, 'ws')} https://*.supabase.co wss://*.supabase.co`.replace(/\s+/g, ' '),
+  "frame-ancestors 'none'",
+  "base-uri 'self'",
+  "form-action 'self'",
+  "object-src 'none'",
+].join('; ');
+
+server.addHook('onSend', async (request, reply, payload) => {
+  const url = request.raw.url || '';
+  const isApi = url.startsWith('/api') || url.startsWith('/health');
+  reply.header('Content-Security-Policy', isApi ? "default-src 'none'; frame-ancestors 'none'" : spaCsp);
+  reply.header('Cache-Control', isApi ? 'no-store' : reply.getHeader('cache-control') || 'no-cache');
+
+  // Never leak internals (Supabase/driver messages, stack text) on 5xx in production.
+  if (config.isProd && reply.statusCode === 500 && typeof payload === 'string' && payload.startsWith('{')) {
+    try {
+      const body = JSON.parse(payload);
+      if (body && typeof body.error === 'string') {
+        request.log.error({ originalError: body.error, url: redactUrl(url) }, 'Sanitized 5xx response');
+        return JSON.stringify({ success: false, error: 'Internal server error', code: body.code || 'INTERNAL_ERROR' });
+      }
+    } catch { /* not JSON: leave as is */ }
+  }
+  return payload;
+});
+
+// CORS: explicit allowlist (APP_URL + ALLOWED_ORIGINS, plus localhost in
+// development). Auth uses Bearer tokens, so credentialed CORS is NOT enabled
+// and a wildcard can never be combined with credentials.
+const localOrigin = /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/;
+await server.register(fastifyCors, {
+  origin(origin, cb) {
+    if (!origin) return cb(null, true); // same-origin / curl / server-to-server
+    if (config.allowedOrigins.includes(origin.replace(/\/+$/, ''))) return cb(null, true);
+    if (!config.isProd && localOrigin.test(origin)) return cb(null, true);
+    return cb(null, false);
+  },
+  methods: ['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS'],
+  allowedHeaders: ['Content-Type', 'Authorization'],
+  credentials: false,
+  maxAge: 600,
+});
+
+// Rate limiting: in-memory store per instance (works with or without Redis).
+// Per-route overrides live in routes via `config.rateLimit`.
+await server.register(fastifyRateLimit, {
+  global: true,
+  ...rateLimits.global,
+  errorResponseBuilder: (request, context) => {
+    const err = new Error(`Too many requests. Please retry in ${context.after}.`);
+    err.statusCode = 429;
+    err.code = 'RATE_LIMITED';
+    return err;
   },
 });
 
-// 2. Register Plugins
-await server.register(fastifyCors, {
-  origin: true, // Allow all origins for real-time game clients
-  methods: ['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS'],
+// Readiness: 503 when Redis or Supabase is unreachable.
+server.get('/health/ready', { config: { rateLimit: { max: 60, timeWindow: '1 minute' } } }, async (request, reply) => {
+  const { ok, body } = await dependencyReport();
+  return reply.code(ok ? 200 : 503).send(body);
+});
+// Backwards compatible health endpoint (always 200 so uptime pings / the e2e
+// webServer check keep working; "status" reflects dependency state).
+server.get('/health', { config: { rateLimit: { max: 60, timeWindow: '1 minute' } } }, async () => (await dependencyReport()).body);
+
+// 5. Central error + 404 handling. Shape: { success:false, error:<message>, code:<CODE> }
+// (`error` stays a string for compatibility with the existing frontend/tests.)
+const CODE_BY_STATUS = {
+  400: 'BAD_REQUEST', 401: 'UNAUTHORIZED', 403: 'FORBIDDEN', 404: 'NOT_FOUND', 405: 'METHOD_NOT_ALLOWED',
+  409: 'CONFLICT', 410: 'GONE', 413: 'PAYLOAD_TOO_LARGE', 415: 'UNSUPPORTED_MEDIA_TYPE', 429: 'RATE_LIMITED',
+};
+
+server.setErrorHandler((err, request, reply) => {
+  let status = err.statusCode && err.statusCode >= 400 ? err.statusCode : 500;
+  if (err.validation) status = 400;
+  const code = err.code && !err.code.startsWith('FST_') && /^[A-Z_]+$/.test(err.code) ? err.code : (CODE_BY_STATUS[status] || (status >= 500 ? 'INTERNAL_ERROR' : 'BAD_REQUEST'));
+
+  if (status >= 500) {
+    request.log.error({ err: { message: err.message, stack: config.isProd ? undefined : err.stack }, url: redactUrl(request.raw.url) }, 'Unhandled request error');
+  }
+  const message = status >= 500 && config.isProd ? 'Internal server error' : err.message;
+  reply.code(status).send({ success: false, error: message, code });
 });
 
-// Determine static root directory (built dist or public fallback)
-const distPath = path.join(__dirname, '../dist');
-const publicPath = path.join(__dirname, 'public');
-const staticRoot = fs.existsSync(distPath) ? distPath : publicPath;
-
-await server.register(fastifyStatic, {
-  root: staticRoot,
-  prefix: '/',
+server.setNotFoundHandler((request, reply) => {
+  const url = request.raw.url || '';
+  const wantsApi = url.startsWith('/api') || url.startsWith('/health');
+  if (!wantsApi && hasStatic && request.method === 'GET') {
+    // SPA fallback for client-side routes
+    return reply.type('text/html').sendFile('index.html');
+  }
+  return reply.code(404).send({ success: false, error: 'Resource not found', code: 'NOT_FOUND' });
 });
 
-// 3. Register Health Check Route
-server.get('/health', async () => {
-  const redisHealth = await checkRedisHealth();
-  return {
-    status: redisHealth.status === 'unhealthy' ? 'degraded' : 'ok',
-    service: 'LevelNLearn-Backend-V2',
-    timestamp: new Date().toISOString(),
-    environment: config.nodeEnv,
-    architecture: 'Role-Agnostic Host/Player Model',
-    antiCheatEngine: 'Active (Real-Time Redis & Supabase JSONB)',
-    redis: {
-      status: redisHealth.status,
-      engine: redisHealth.engine,
-      latencyMs: redisHealth.latencyMs,
-    },
-  };
-});
-
-// 4. Register REST API Routes
+// 4. REST API Routes
 await server.register(quizRoutes, { prefix: '/api' });
 await server.register(gameRoutes, { prefix: '/api' });
 
-// 6. SPA Catch-all Client-side Routing Handler for React SPA
-server.setNotFoundHandler((request, reply) => {
-  if (request.raw.url.startsWith('/api')) {
-    return reply.code(404).send({ success: false, error: 'API Endpoint Not Found' });
+// 6. Start server (only when run directly / self-hosted; Vercel imports the handler below)
+let shuttingDown = false;
+async function shutdown(signal) {
+  if (shuttingDown) return;
+  shuttingDown = true;
+  server.log.warn(`${signal} received, shutting down gracefully`);
+  const force = setTimeout(() => process.exit(1), 10000);
+  force.unref();
+  try {
+    await server.close();
+    await closeRedis();
+    process.exit(0);
+  } catch (e) {
+    console.error('[Shutdown] error:', e.message);
+    process.exit(1);
   }
+}
 
-  const indexPath = path.join(staticRoot, 'index.html');
-  if (fs.existsSync(indexPath)) {
-    return reply.sendFile('index.html');
-  }
-
-  return reply.code(404).send({ success: false, error: 'Resource Not Found' });
-});
-
-// 7. Start Server (if running directly, else export for Vercel)
 const startServer = async () => {
   try {
-    await server.listen({
-      port: config.port,
-      host: config.host,
-    });
-
-    console.log(`
-🚀 LevelNLearn V2 Full-Stack Server is running!
---------------------------------------------------
-💻 React Web Frontend: http://localhost:4000/
-📡 REST API Endpoint:   http://localhost:4000/api
-🛡️ Anti-Cheat Demo:     http://localhost:4000/demoHostPlayer.html
-💚 Healthcheck:          http://localhost:4000/health
---------------------------------------------------
-    `);
+    if (config.isProd) await Promise.race([redisReady, new Promise((r) => setTimeout(r, 8000))]);
+    await server.listen({ port: config.port, host: config.host });
+    console.log(`LevelNLearn V2 server listening on ${config.host}:${config.port} (${config.nodeEnv})`);
+    process.on('SIGTERM', () => shutdown('SIGTERM'));
+    process.on('SIGINT', () => shutdown('SIGINT'));
   } catch (err) {
     server.log.error(err);
     process.exit(1);
   }
 };
 
-// Check if running directly via node, or inside a serverless environment
-if (process.env.NODE_ENV !== 'production' || process.env.VERCEL !== '1') {
+process.on('unhandledRejection', (reason) => {
+  console.error('[unhandledRejection]', reason instanceof Error ? reason.message : reason);
+});
+
+if (!process.env.VERCEL) {
   startServer();
 }
 
+// Vercel serverless entry (api/server.js re-exports this)
 export default async function (req, res) {
+  if (config.isProd) await Promise.race([redisReady, new Promise((r) => setTimeout(r, 8000))]);
   await server.ready();
   server.server.emit('request', req, res);
 }

@@ -14,6 +14,10 @@ import { useState, useEffect, useRef, useCallback } from 'react';
  */
 export function useAntiCheat({ debounceMs = 1000, enabled = true, onViolation = null } = {}) {
   const [violations, setViolations] = useState([]);
+  // Keep the latest callback in a ref so listeners are not re-attached (and
+  // never call a stale closure) when the parent re-renders.
+  const onViolationRef = useRef(onViolation);
+  onViolationRef.current = onViolation;
   const [isObscured, setIsObscured] = useState(false);
 
   // Map to store timestamp of last emitted violation per breach type
@@ -42,14 +46,14 @@ export function useAntiCheat({ debounceMs = 1000, enabled = true, onViolation = 
 
     setViolations((prev) => [...prev, breachRecord]);
     
-    if (onViolation) {
-      onViolation(breachType);
+    if (onViolationRef.current) {
+      onViolationRef.current(breachType);
     }
 
     if (triggerObscured) {
       setIsObscured(true);
     }
-  }, [debounceMs, enabled, onViolation]);
+  }, [debounceMs, enabled]);
 
   /**
    * Reset the visual blur state manually (e.g. user clicks "I am back").
@@ -77,12 +81,28 @@ export function useAntiCheat({ debounceMs = 1000, enabled = true, onViolation = 
     };
 
     // 2. Window Blur / Defocus (WINDOW_BLUR)
+    // Mobile browsers fire blur when the on-screen keyboard, a native picker or
+    // the address bar takes focus, so the check is deferred and only counts when
+    // the document really lost focus and the user is not typing in a field.
+    let blurTimer = null;
+    const isEditable = (el) =>
+      !!el && (el.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName));
     const handleWindowBlur = () => {
-      recordBreach('WINDOW_BLUR', true);
+      if (blurTimer) clearTimeout(blurTimer);
+      blurTimer = setTimeout(() => {
+        blurTimer = null;
+        if (document.hidden) return; // already reported as TAB_SWITCH
+        if (document.hasFocus() || isEditable(document.activeElement)) return;
+        recordBreach('WINDOW_BLUR', true);
+      }, 200);
+    };
+    const handleWindowFocus = () => {
+      if (blurTimer) { clearTimeout(blurTimer); blurTimer = null; }
     };
 
     // 3. Cursor Viewport Bounds (VIEWPORT_EXIT)
     const handleMouseLeave = (e) => {
+      if (e.pointerType && e.pointerType !== 'mouse') return;
       if (
         e.clientY <= 0 ||
         e.clientX <= 0 ||
@@ -95,6 +115,7 @@ export function useAntiCheat({ debounceMs = 1000, enabled = true, onViolation = 
 
     // 4. Clipboard Interception (CLIPBOARD_ATTEMPT)
     const handleClipboard = (e) => {
+      if (isEditable(e.target)) return; // never block typing/selecting inside form fields
       e.preventDefault();
       recordBreach('CLIPBOARD_ATTEMPT', false);
     };
@@ -130,6 +151,7 @@ export function useAntiCheat({ debounceMs = 1000, enabled = true, onViolation = 
     // Attach all event listeners
     document.addEventListener('visibilitychange', handleVisibilityChange);
     window.addEventListener('blur', handleWindowBlur);
+    window.addEventListener('focus', handleWindowFocus);
     document.addEventListener('mouseleave', handleMouseLeave);
     document.addEventListener('copy', handleClipboard);
     document.addEventListener('cut', handleClipboard);
@@ -141,7 +163,9 @@ export function useAntiCheat({ debounceMs = 1000, enabled = true, onViolation = 
     // Cleanup all listeners on unmount
     return () => {
       document.removeEventListener('visibilitychange', handleVisibilityChange);
+      if (blurTimer) clearTimeout(blurTimer);
       window.removeEventListener('blur', handleWindowBlur);
+      window.removeEventListener('focus', handleWindowFocus);
       document.removeEventListener('mouseleave', handleMouseLeave);
       document.removeEventListener('copy', handleClipboard);
       document.removeEventListener('cut', handleClipboard);

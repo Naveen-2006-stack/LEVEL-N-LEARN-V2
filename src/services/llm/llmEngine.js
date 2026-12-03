@@ -154,7 +154,11 @@ export async function generateAndPersistQuiz({ creatorId, lessonNotes, topic, nu
     } catch (grokErr) {
       console.error(`[LLM Engine] All LLM providers failed. Grok error: ${grokErr.message}`);
       errors.push(`Grok: ${grokErr.message}`);
-      throw new Error(`Multi-LLM Quiz Generation Failed across all providers. Errors: ${errors.join(' | ')}`);
+      // Details stay in server logs; the client gets a clear, non-leaking message.
+      console.error(`[LLM Engine] Provider errors: ${errors.join(' | ')}`);
+      const allFailed = new Error('AI quiz generation is temporarily unavailable. Please try again shortly or create the quiz manually.');
+      allFailed.statusCode = 503;
+      throw allFailed;
     }
   }
 
@@ -162,7 +166,15 @@ export async function generateAndPersistQuiz({ creatorId, lessonNotes, topic, nu
 
   // Sanitize and Parse Output. Any failure here throws BEFORE any database
   // write happens, so malformed LLM output can never reach persistence.
-  const structuredQuiz = sanitizeAndParseQuiz(rawOutput);
+  let structuredQuiz;
+  try {
+    structuredQuiz = sanitizeAndParseQuiz(rawOutput);
+  } catch (parseErr) {
+    console.error(`[LLM Engine] ${providerUsed} returned unusable output: ${parseErr.message}`);
+    const badOutput = new Error('The AI returned an unusable quiz. Please try again.');
+    badOutput.statusCode = 502;
+    throw badOutput;
+  }
 
   // Immediately Insert into Supabase Database
   let createdQuiz;

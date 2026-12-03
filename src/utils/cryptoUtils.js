@@ -1,12 +1,14 @@
 import crypto from 'crypto';
+import { config } from '../config/env.js';
 
-// Session tokens are HMAC-signed with JWT_SECRET. If it is not set, derive a
-// secret from the service role key (also server-only) rather than falling back
-// to a constant that is public in the repo and would let anyone mint tokens.
-const SECRET = process.env.JWT_SECRET
+// Session tokens are HMAC-signed with JWT_SECRET. In production config/env.js
+// refuses to start without it. Outside production, a per-process random secret
+// is derived from the (server-only) service role key, else random per process,
+// rather than any constant that is public in the repo.
+const SECRET = config.jwtSecret
   || (process.env.SUPABASE_SERVICE_ROLE_KEY
     ? crypto.createHash('sha256').update(`levelnlearn-session:${process.env.SUPABASE_SERVICE_ROLE_KEY}`).digest('hex')
-    : 'fallback-levelnlearn-secret-key-for-local-dev');
+    : crypto.randomBytes(48).toString('hex'));
 const ITERATIONS = 100000;
 const KEY_LEN = 64;
 const DIGEST = 'sha512';
