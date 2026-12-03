@@ -28,7 +28,7 @@ test.describe('SRMIST Campus Gateway — Complete Existing Account & Lifecycle S
     await page.click('button:has-text("Create Campus Account")');
 
     // 4. Verify Success Banner and Automatic Switch to Sign In Tab
-    await expect(page.locator('text=Campus account created!')).toBeVisible();
+    await expect(page.locator('text=Campus account created')).toBeVisible();
     expect(page.url()).not.toContain('/dashboard');
 
     // 5. Fill Password on Sign In tab and authenticate (FIRST LOGIN)
@@ -37,12 +37,13 @@ test.describe('SRMIST Campus Gateway — Complete Existing Account & Lifecycle S
 
     // 6. Verify Dashboard Loaded Immediately on First Login
     await page.waitForURL('**/dashboard');
-    await expect(page.locator('text=Welcome back')).toBeVisible();
+    await expect(page.getByRole('heading', { name: /Welcome back/ })).toBeVisible();
 
     // 7. Log Out
-    await page.locator('button:has-text("Sign Out")').first().click();
+    await page.locator('.account-trigger').click();
+    await page.getByRole('menuitem', { name: 'Sign out' }).click();
     await page.waitForURL('**/');
-    await expect(page.locator('text=Learn. Quiz.')).toBeVisible();
+    await expect(page.getByRole('heading', { level: 1, name: /Join a quiz with a PIN/ })).toBeVisible();
 
     // 8. Returning User Login using exactly same credentials
     await page.click('#nav-signin-btn');
@@ -53,10 +54,11 @@ test.describe('SRMIST Campus Gateway — Complete Existing Account & Lifecycle S
 
     // 9. Verify Returning User Logs In Immediately
     await page.waitForURL('**/dashboard');
-    await expect(page.locator('text=Welcome back')).toBeVisible();
+    await expect(page.getByRole('heading', { name: /Welcome back/ })).toBeVisible();
 
     // 10. Logout again
-    await page.locator('button:has-text("Sign Out")').first().click();
+    await page.locator('.account-trigger').click();
+    await page.getByRole('menuitem', { name: 'Sign out' }).click();
     await page.waitForURL('**/');
 
     // 11. Attempt to Register the same email a second time
@@ -86,13 +88,13 @@ test.describe('SRMIST Campus Gateway — Complete Existing Account & Lifecycle S
     await page.locator('input[type="password"]').nth(1).fill(testPassword);
     await page.click('button:has-text("Create Campus Account")');
 
-    await expect(page.locator('text=Campus account created!')).toBeVisible();
+    await expect(page.locator('text=Campus account created')).toBeVisible();
 
     await page.fill('input[type="password"]', testPassword);
     await page.click('button:has-text("Sign In & Continue")');
 
     await page.waitForURL('**/dashboard');
-    await expect(page.locator('text=Welcome back')).toBeVisible();
+    await expect(page.getByRole('heading', { name: /Welcome back/ })).toBeVisible();
   });
 
   test('Section 2: Complete Live Quiz Lifecycle — PIN Entry, Lobby Join, Host Launch, Question Progression, and Final Session Results & Leaderboard', async ({ browser }) => {
@@ -161,9 +163,9 @@ test.describe('SRMIST Campus Gateway — Complete Existing Account & Lifecycle S
       await hostPage.locator('button:has-text("End Game Early")').click();
 
       // 10. Verify session results and final leaderboard rendered on both clients
-      await expect(hostPage.locator('text=Arena Match Finished!')).toBeVisible();
+      await expect(hostPage.locator('text=Game over')).toBeVisible();
       await expect(hostPage.locator('text=Final results synchronized with campus scoreboard and Action Points vault.')).toBeVisible();
-      await expect(studentPage.locator('text=Arena Match Finished!')).toBeVisible();
+      await expect(studentPage.locator('text=Game over')).toBeVisible();
       await expect(studentPage.locator('text=Final results synchronized with campus scoreboard and Action Points vault.')).toBeVisible();
     } finally {
       await hostContext.close();

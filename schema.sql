@@ -109,6 +109,7 @@ CREATE TABLE IF NOT EXISTS public.questions (
 ALTER TABLE public.questions ADD COLUMN IF NOT EXISTS options JSONB NOT NULL DEFAULT '[]'::jsonb;
 ALTER TABLE public.questions ADD COLUMN IF NOT EXISTS correct_option INT NOT NULL DEFAULT 0;
 ALTER TABLE public.questions ADD COLUMN IF NOT EXISTS difficulty_tier VARCHAR(20) DEFAULT 'medium';
+ALTER TABLE public.questions ADD COLUMN IF NOT EXISTS time_limit_seconds INT NOT NULL DEFAULT 20; -- per-question round length (5-300s)
 
 -- Performance Index
 CREATE INDEX IF NOT EXISTS idx_questions_quiz_id ON public.questions(quiz_id);

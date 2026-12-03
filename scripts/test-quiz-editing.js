@@ -178,14 +178,14 @@ async function runQuizEditingTestSuite() {
           options: ['Can be drawn without intersecting edges', 'Has at least 10 edges', 'Is always cyclic', 'Cannot be colored with 4 colors'],
           correct_option: 0,
           difficulty_tier: 'hard',
-          image_url: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==',
+          image_url: 'https://pyevwribnexxousrdqri.supabase.co/storage/v1/object/public/question-images/test/planar.png',
         },
       ],
     });
 
     check('AI-generated quiz editing', editedAiQuiz.title.includes('Human Polished'));
     check('AI-generated quiz question modification', editedAiQuiz.questions[0].question_text.includes('Edited from AI'));
-    check('Image upload (Base64 data URL) persistence', editedAiQuiz.questions[0].image_url.startsWith('data:image/png'));
+    check('Uploaded image link persistence', editedAiQuiz.questions[0].image_url.includes('/question-images/'));
 
     console.log(`\n5. AUTHORIZATION ENFORCEMENT:`);
     const ownerA = await quizService.getQuizOwner(manualQuiz.id);
@@ -257,7 +257,7 @@ async function runQuizEditingTestSuite() {
       redisQuestions[0].question_text === 'What is a planar graph? (Edited from AI)'
     );
     check('Live session includes updated correct_option', redisQuestions[0].correct_option === 0);
-    check('Live session includes updated image_url', redisQuestions[0].image_url.startsWith('data:image/png'));
+    check('Live session includes updated image_url', redisQuestions[0].image_url.includes('/question-images/'));
 
     // Teardown test session
     try {

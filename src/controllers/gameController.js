@@ -95,6 +95,7 @@ export const gameController = {
         await broadcastToRoom(trimmedPin, 'game_started', {
           status: result.status,
           currentQuestionIndex: result.currentQuestionIndex,
+          timeLimitSeconds: result.timeLimitSeconds,
           message: 'Game started by host'
         });
         return reply.send({ success: true });
@@ -103,6 +104,7 @@ export const gameController = {
         await broadcastToRoom(trimmedPin, 'question_active', {
           status: result.status,
           currentQuestionIndex: result.currentQuestionIndex,
+          timeLimitSeconds: result.timeLimitSeconds,
           message: 'Next question is active'
         });
         return reply.send({ success: true });

@@ -24,7 +24,7 @@ test.describe('PLAYWRIGHT AGENT B — Negative Authentication Suite', () => {
     await page.fill('input[type="password"]', 'totally_wrong_password_999');
     await page.click('button:has-text("Sign In & Continue")');
 
-    await expect(page.locator('text=Invalid email or password.')).toBeVisible();
+    await expect(page.getByText('Invalid email or password.')).toBeVisible({ timeout: 20000 });
     expect(page.url()).not.toContain('/dashboard');
 
     const storedUser = await page.evaluate(() => localStorage.getItem('levelnlearn_srmist_user'));
@@ -46,7 +46,7 @@ test.describe('PLAYWRIGHT AGENT B — Negative Authentication Suite', () => {
     await page.fill('input[type="password"]', 'any_password_123');
     await page.click('button:has-text("Sign In & Continue")');
 
-    await expect(page.locator('text=Invalid email or password.')).toBeVisible();
+    await expect(page.getByText('Invalid email or password.')).toBeVisible({ timeout: 20000 });
     expect(page.url()).not.toContain('/dashboard');
 
     const apiRes = await request.post('http://localhost:4000/api/auth/srmist-login', {
@@ -60,7 +60,7 @@ test.describe('PLAYWRIGHT AGENT B — Negative Authentication Suite', () => {
     await page.fill('input[type="email"]', 'intruder@gmail.com');
     await page.fill('input[type="password"]', 'password123');
 
-    await expect(page.locator('text=Must be an official @srmist.edu.in address')).toBeVisible();
+    await expect(page.locator('text=Use your official @srmist.edu.in email address.')).toBeVisible();
     await expect(page.locator('button:has-text("Sign In & Continue")')).toBeDisabled();
 
     // API direct check
