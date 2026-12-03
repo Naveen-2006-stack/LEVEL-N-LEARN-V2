@@ -4,6 +4,7 @@ import path from 'path';
 import { fileURLToPath } from 'url';
 import { supabase } from '../config/supabase.js';
 import { hashPassword, verifyPassword } from '../utils/cryptoUtils.js';
+import * as supabaseAuth from './supabaseAuthService.js';
 import { quizService } from './quizService.js';
 import emailService from './emailService.js';
 
@@ -352,43 +353,80 @@ export const passwordResetService = {
     }
 
     // Reject if new password matches existing password
-    if (user.password_hash && user.salt) {
-      const isSamePassword = verifyPassword(newPassword, user.password_hash, user.salt);
-      if (isSamePassword) {
-        const err = new Error('New password cannot be the same as your existing password.');
-        err.statusCode = 400;
-        throw err;
+    let isSamePassword = false;
+    if (supabaseAuth.isLinked(user)) {
+      try {
+        isSamePassword = await supabaseAuth.checkPassword(user.auth_user_id, newPassword);
+      } catch (e) {
+        console.warn(`[Password Reset] same-password check skipped: ${e.message}`);
       }
+    } else if (user.password_hash && user.salt) {
+      isSamePassword = verifyPassword(newPassword, user.password_hash, user.salt);
+    }
+    if (isSamePassword) {
+      const err = new Error('New password cannot be the same as your existing password.');
+      err.statusCode = 400;
+      throw err;
     }
 
-    // Cryptographically hash new password with unique random salt using existing PBKDF2
-    const { hash: newHash, salt: newSalt } = hashPassword(newPassword);
-
-    // Update user in Supabase and resilient disk store
-    try {
-      const { error: dbErr } = await supabase
-        .from('users')
-        .update({
-          password_hash: newHash,
-          salt: newSalt,
-          is_verified: true,
-        })
-        .eq('id', user.id);
-
-      if (dbErr) throw dbErr;
-    } catch (e) {
-      console.error(`[Password Reset] Failed to save new password: ${e.message}`);
-      // Don't report success when the password was not actually changed
-      if (IS_DEPLOYED) {
-        const err = new Error('Could not save your new password. Please try again.');
-        err.statusCode = 500;
+    // Accounts on Supabase Auth get the new password there. Others move to
+    // Supabase Auth now; only if that fails is the legacy hash written instead.
+    let savedInSupabaseAuth = false;
+    if (supabaseAuth.isLinked(user)) {
+      try {
+        await supabaseAuth.migrateUser(user, newPassword, record.email); // linked: sets the password, clears cached hashes
+        savedInSupabaseAuth = true;
+      } catch (e) {
+        console.error(`[Password Reset] ${e.message}`);
+        // Supabase Auth's password rules (e.g. a longer minimum, or 72 bytes max)
+        // are shown to the user so they can pick another password.
+        const policy = /password (should|must|is too|cannot)/i.test(e.message);
+        const err = new Error(policy
+          ? `Please choose a different password: ${e.message.replace(/^.*?failed: /, '')}`
+          : 'Could not save your new password. Please try again.');
+        err.statusCode = policy ? 400 : 500;
         throw err;
       }
+      if (user.is_verified === false) {
+        await supabase.from('users').update({ is_verified: true }).eq('id', user.id);
+        user.is_verified = true;
+      }
+    } else {
+      savedInSupabaseAuth = await supabaseAuth.tryMigrateUser(user, newPassword, record.email);
     }
 
-    // Update in-memory user store and persist to disk
-    user.password_hash = newHash;
-    user.salt = newSalt;
+    if (!savedInSupabaseAuth) {
+      // Cryptographically hash new password with unique random salt using existing PBKDF2
+      const { hash: newHash, salt: newSalt } = hashPassword(newPassword);
+
+      // Update user in Supabase and resilient disk store
+      try {
+        const { error: dbErr } = await supabase
+          .from('users')
+          .update({
+            password_hash: newHash,
+            salt: newSalt,
+            is_verified: true,
+          })
+          .eq('id', user.id);
+
+        if (dbErr) throw dbErr;
+      } catch (e) {
+        console.error(`[Password Reset] Failed to save new password: ${e.message}`);
+        // Don't report success when the password was not actually changed
+        if (IS_DEPLOYED) {
+          const err = new Error('Could not save your new password. Please try again.');
+          err.statusCode = 500;
+          throw err;
+        }
+      }
+
+      // Update in-memory user store and persist to disk
+      user.password_hash = newHash;
+      user.salt = newSalt;
+    } else if (user.is_verified === false) {
+      await supabase.from('users').update({ is_verified: true }).eq('id', user.id);
+    }
     user.is_verified = true;
 
     // Invalidate the reset token (single-use enforcement)

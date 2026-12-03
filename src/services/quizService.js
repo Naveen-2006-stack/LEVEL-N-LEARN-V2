@@ -146,6 +146,17 @@ for (const tfEmail of testFixtureEmails) {
 
 export const quizService = {
   /**
+   * Drops cached credentials for an account once its password moves to (or
+   * changes in) Supabase Auth, so an outage fallback can never bring back an
+   * old password hash.
+   */
+  async forgetCachedCredentials(...keys) {
+    for (const k of keys.filter(Boolean)) {
+      try { await usersStore.delete(String(k).trim().toLowerCase()); } catch (e) { /* cache only */ }
+    }
+  },
+
+  /**
    * Finds user by email or username from Supabase (with inMemory fallback).
    */
   async findUserByEmail(email) {

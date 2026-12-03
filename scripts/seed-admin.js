@@ -38,7 +38,7 @@ const db = createClient(url, key, { auth: { persistSession: false, autoRefreshTo
 
 const { data: existing, error: findError } = await db
   .from('users')
-  .select('id, email, role, password_hash')
+  .select('*')
   .eq('email', email)
   .order('password_hash', { nullsFirst: false })
   .limit(1)
@@ -57,7 +57,10 @@ if (demote) {
   process.exit(0);
 }
 
-const credentials = password ? (({ hash, salt }) => ({ password_hash: hash, salt }))(hashPassword(password)) : {};
+// Accounts already on Supabase Auth get their new password there, not as a hash here.
+const credentials = password && !existing?.auth_user_id
+  ? (({ hash, salt }) => ({ password_hash: hash, salt }))(hashPassword(password))
+  : {};
 
 if (existing) {
   if (!existing.password_hash && !password) die(`${email} has no password yet. Run again with ADMIN_PASSWORD set.`);
@@ -79,4 +82,18 @@ if (existing) {
   }]);
   if (error) die(`create failed: ${error.message}`);
   console.log(`seed-admin: created admin account ${email}.`);
+}
+
+// Move the account's password into Supabase Auth (the legacy hash written
+// above keeps working if this fails, and the account moves on its next sign-in).
+if (password) {
+  const { data: row } = await db.from('users').select('*').eq('email', email).order('password_hash', { nullsFirst: false }).limit(1).maybeSingle();
+  try {
+    const { migrateUser } = await import('../src/services/supabaseAuthService.js');
+    await migrateUser(row, password, email);
+    console.log('seed-admin: password stored in Supabase Auth.');
+  } catch (e) {
+    if (existing?.auth_user_id) die(`could not set the Supabase Auth password: ${e.message}`);
+    console.warn(`seed-admin: kept the legacy password hash for now (${e.message}).`);
+  }
 }

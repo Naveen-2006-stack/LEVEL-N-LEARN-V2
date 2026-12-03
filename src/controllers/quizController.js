@@ -10,6 +10,7 @@ import { emailService } from '../services/emailService.js';
 import { stripAnswerKey } from '../shared/questionTypes.js';
 import { isAdminAccount } from '../utils/adminCheck.js';
 import { canAccessQuiz, getSharedRoles } from '../services/quizAccess.js';
+import * as supabaseAuth from '../services/supabaseAuthService.js';
 
 /**
  * Extracts and verifies the caller's session token from either the
@@ -70,15 +71,35 @@ export const quizController = {
         });
       }
 
-      if (!user.password_hash || !user.salt) {
+      if (!supabaseAuth.hasPassword(user)) {
         return reply.code(401).send({
           success: false,
-          error: 'Account has not set a password yet. Please register first.',
+          error: user.password_hash === supabaseAuth.MARKER
+            ? 'Please use Forgot password to set a new password for this account.'
+            : 'Account has not set a password yet. Please register first.',
         });
       }
 
-      // Verify Password Hash
-      const isPasswordValid = verifyPassword(password, user.password_hash, user.salt);
+      // Accounts already moved to Supabase Auth are checked there only; the
+      // legacy hash is checked for the rest, which then move over (best-effort:
+      // a failed move never blocks the sign-in).
+      let isPasswordValid;
+      if (supabaseAuth.isLinked(user)) {
+        try {
+          isPasswordValid = await supabaseAuth.checkPassword(user.auth_user_id, password);
+        } catch (e) {
+          request.log.error(e.message);
+          return reply.code(503).send({
+            success: false,
+            error: 'Sign-in is temporarily unavailable. Please try again in a minute.',
+          });
+        }
+      } else {
+        isPasswordValid = verifyPassword(password, user.password_hash, user.salt);
+        if (isPasswordValid && user.is_verified !== false) {
+          await supabaseAuth.tryMigrateUser(user, password, cleanEmail, request.log);
+        }
+      }
 
       if (!isPasswordValid) {
         return reply.code(401).send({
@@ -163,6 +184,10 @@ export const quizController = {
         salt,
         role: 'user',
       });
+
+      // New accounts go straight to Supabase Auth (they stay on the legacy hash
+      // if that fails, and move over on their first sign-in).
+      await supabaseAuth.tryMigrateUser(newUser, password, cleanEmail, request.log);
 
       // Return registration success (Notice: NO AUTH TOKEN returned to enforce clean sign-in verification)
       return reply.code(201).send({
