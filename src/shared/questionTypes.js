@@ -166,23 +166,64 @@ export function isAnswerShapeValid(q, answer) {
   return false;
 }
 
-/** The question as players may see it during a live round: no answer key. */
-export function stripAnswerKey(q) {
+/**
+ * Deterministic permutation of 0..n-1 derived from a seed string (xmur3 hash + mulberry32 PRNG).
+ * perm[shownPosition] = originalIndex. Never the identity for n > 1.
+ * The seed must come from a server secret (HMAC) in live play so clients cannot reverse it.
+ */
+export function orderingPermutation(seedString, n) {
+  const perm = Array.from({ length: n }, (_, i) => i);
+  let h = 1779033703 ^ String(seedString).length;
+  const str = String(seedString);
+  for (let i = 0; i < str.length; i += 1) {
+    h = Math.imul(h ^ str.charCodeAt(i), 3432918353);
+    h = (h << 13) | (h >>> 19);
+  }
+  let a = h >>> 0;
+  const rnd = () => {
+    a = (a + 0x6D2B79F5) >>> 0;
+    let t = a;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+  for (let i = n - 1; i > 0; i -= 1) {
+    const j = Math.floor(rnd() * (i + 1));
+    [perm[i], perm[j]] = [perm[j], perm[i]];
+  }
+  if (n > 1 && perm.every((v, i) => v === i)) perm.push(perm.shift());
+  return perm;
+}
+
+/** Map an answer expressed as indexes into the SHOWN (shuffled) options back to original indexes. Returns null if malformed. */
+export function mapShownToOriginal(perm, shownAnswer) {
+  if (!Array.isArray(perm) || !Array.isArray(shownAnswer)) return null;
+  const out = [];
+  for (const v of shownAnswer) {
+    const i = Number(v);
+    if (!Number.isInteger(i) || i < 0 || i >= perm.length) return null;
+    out.push(perm[i]);
+  }
+  return out;
+}
+
+/**
+ * The question as players may see it during a live round: no answer key.
+ * Ordering questions are served with `options` already permuted (no display_order); the player answers
+ * with indexes into the shown options and the server maps back with orderingPermutation(seed, n).
+ * Pass { seed } (server-secret derived) whenever the answer will be scored; without a seed the shuffle is
+ * random and meant only for browsing.
+ */
+export function stripAnswerKey(q, opts = {}) {
   if (!q) return q;
   // eslint-disable-next-line no-unused-vars
-  const { correct_option, correct_options, accepted_answers, ...rest } = q;
+  const { correct_option, correct_options, accepted_answers, display_order, ...rest } = q;
   if (q.question_type === 'type_answer') rest.options = [];
   if (q.question_type === 'ordering' && Array.isArray(q.options)) {
-    // Deterministic shuffle so every player sees the same scrambled order; values stay option indexes.
-    const order = q.options.map((_, i) => i);
-    let seed = String(q.question_text).length + q.options.length * 31;
-    for (let i = order.length - 1; i > 0; i -= 1) {
-      seed = (seed * 9301 + 49297) % 233280;
-      const j = Math.floor((seed / 233280) * (i + 1));
-      [order[i], order[j]] = [order[j], order[i]];
-    }
-    if (order.every((v, i) => v === i) && order.length > 1) order.reverse();
-    rest.display_order = order;
+    const perm = opts.seed !== undefined && opts.seed !== null
+      ? orderingPermutation(opts.seed, q.options.length)
+      : orderingPermutation(`${Math.random()}:${Date.now()}`, q.options.length);
+    rest.options = perm.map((i) => q.options[i]);
   }
   return rest;
 }

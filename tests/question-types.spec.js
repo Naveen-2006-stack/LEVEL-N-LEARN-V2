@@ -1,5 +1,6 @@
 import { test, expect } from '@playwright/test';
 import {
+  orderingPermutation, mapShownToOriginal,
   normalizeQuestion, isAnswerCorrect, isAnswerShapeValid, stripAnswerKey, decodeQuestionRow, encodeOptionsEnvelope,
 } from '../src/shared/questionTypes.js';
 
@@ -33,6 +34,16 @@ test.describe('Question types contract', () => {
       expect(stripped).not.toHaveProperty('accepted_answers');
       expect(stripped).not.toHaveProperty('correct_option');
     }
+    // ordering: pre-shuffled options, server-side mapping back
+    const perm = orderingPermutation('secret-seed', 4);
+    expect(perm).not.toEqual([0, 1, 2, 3]);
+    const served = stripAnswerKey(ord, { seed: 'secret-seed' });
+    expect(served).not.toHaveProperty('display_order');
+    expect(served.options).toEqual(perm.map((i) => ord.options[i]));
+    const shownAnswer = ord.options.map((t) => served.options.indexOf(t));
+    expect(isAnswerCorrect(ord, mapShownToOriginal(perm, shownAnswer))).toBe(true);
+    expect(isAnswerCorrect(ord, mapShownToOriginal(perm, [0, 1, 2, 3]))).toBe(false);
+    expect(mapShownToOriginal(perm, [9])).toBeNull();
     // envelope round trip, including a row that was already decoded
     const row = { options: encodeOptionsEnvelope(ms), correct_option: ms.correct_option };
     expect(decodeQuestionRow(decodeQuestionRow(row)).correct_options).toEqual([0, 1]);
@@ -89,10 +100,14 @@ test.describe('Question types contract', () => {
       expect(q).not.toHaveProperty('accepted_answers');
       expect(q.question_type).toBeTruthy();
     }
-    expect(join.data.gameState.questions[3].display_order).toHaveLength(4);
+    expect(join.data.gameState.questions[3]).not.toHaveProperty('display_order');
+    expect(join.data.gameState.questions[3].options).toHaveLength(4);
 
     await request.post(`${API}/api/game/host-action`, { data: { roomPin, token, actionType: 'start_game' } });
-    const answers = [0, [0, 1], 'paris', [0, 1, 2, 3]];
+    // Ordering options are shuffled by the server; answer with the indexes that restore the authored order.
+    const shown = join.data.gameState.questions[3].options;
+    const orderAnswer = ['Mercury', 'Venus', 'Earth', 'Mars'].map((t) => shown.indexOf(t));
+    const answers = [0, [0, 1], 'paris', orderAnswer];
     for (let i = 0; i < answers.length; i += 1) {
       const res = await (await request.post(`${API}/api/game/submit`, {
         data: { roomPin, playerToken, questionIndex: i, answer: answers[i], responseTimeMs: 1000 },

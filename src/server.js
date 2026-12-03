@@ -9,8 +9,11 @@ import { fileURLToPath } from 'url';
 import { config } from './config/env.js';
 import { supabase } from './config/supabase.js';
 import { quizRoutes } from './routes/quizRoutes.js';
+import { uploadRoutes } from './routes/uploadRoutes.js';
 import { gameRoutes } from './routes/gameRoutes.js';
-import { checkRedisHealth, closeRedis, redisReady } from './config/redis.js';
+import { checkRedisHealth, closeRedis, redisReady, getLiveRedisClient } from './config/redis.js';
+import { progressRoutes } from './routes/progressRoutes.js';
+import { assignmentRoutes } from './routes/assignmentRoutes.js';
 import { rateLimits } from './utils/rateLimits.js';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -99,11 +102,16 @@ await server.register(fastifyCors, {
   maxAge: 600,
 });
 
-// Rate limiting: in-memory store per instance (works with or without Redis).
-// Per-route overrides live in routes via `config.rateLimit`.
+// Rate limiting. In production, when hosted Redis is reachable, counters live in
+// Redis so limits are global across serverless instances; otherwise (or in dev)
+// each instance keeps its own in-memory counters. Per-route overrides live in
+// routes via `config.rateLimit`.
+if (config.isProd) await Promise.race([redisReady, new Promise((r) => setTimeout(r, 5000))]);
+const rateLimitRedis = config.isProd ? getLiveRedisClient() : null;
 await server.register(fastifyRateLimit, {
   global: true,
   ...rateLimits.global,
+  ...(rateLimitRedis ? { redis: rateLimitRedis, nameSpace: 'lnl:ratelimit:', skipOnError: true } : {}),
   errorResponseBuilder: (request, context) => {
     const err = new Error(`Too many requests. Please retry in ${context.after}.`);
     err.statusCode = 429;
@@ -217,7 +225,10 @@ server.setNotFoundHandler((request, reply) => {
 
 // 4. REST API Routes
 await server.register(quizRoutes, { prefix: '/api' });
+await server.register(uploadRoutes, { prefix: '/api' });
 await server.register(gameRoutes, { prefix: '/api' });
+await server.register(progressRoutes, { prefix: '/api' });
+await server.register(assignmentRoutes, { prefix: '/api' });
 
 // 6. Start server (only when run directly / self-hosted; Vercel imports the handler below)
 let shuttingDown = false;

@@ -10,7 +10,7 @@ const letterFor = (i) => LETTERS[i % 4];
 /**
  * Renders the answer control for one question of any type.
  * Props:
- *   question   - served question (no answer key): { question_type, options, display_order }
+ *   question   - served question (no answer key): { question_type, options } (ordering options arrive pre-shuffled)
  *   disabled   - input locked (host, answered, time up)
  *   answered   - the player has submitted
  *   feedback   - result after answering: { isCorrect, correctOption, correctOptions, correctAnswerText }
@@ -30,7 +30,8 @@ export default function AnswerInput({ question, disabled, answered, feedback, su
   useEffect(() => {
     setPicked([]);
     setText('');
-    setOrder(Array.isArray(question?.display_order) ? [...question.display_order] : options.map((_, i) => i));
+    // Options arrive already shuffled by the server; answers are indexes into the options as shown.
+    setOrder(options.map((_, i) => i));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [resetKey, question?.id, options.length]);
 

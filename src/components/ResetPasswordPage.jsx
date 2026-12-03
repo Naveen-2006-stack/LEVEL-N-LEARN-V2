@@ -171,7 +171,7 @@ export function ResetPasswordPage() {
             <div className="reset-status">
               <div className="reset-head">
                 <ShieldAlert size={32} aria-hidden="true" />
-                <h3>Invalid or expired link</h3>
+                <h1 className="reset-title">Invalid or expired link</h1>
               </div>
               <Alert variant="error">{tokenError}</Alert>
               <p className="field-hint">Reset links work once and expire after a short time. Request a new one from the sign in screen.</p>
@@ -183,7 +183,7 @@ export function ResetPasswordPage() {
             <div className="reset-status">
               <div className="reset-head">
                 <CheckCircle2 size={32} aria-hidden="true" />
-                <h3>Password Reset Complete!</h3>
+                <h1 className="reset-title">Password Reset Complete!</h1>
                 <p>Your password has been updated successfully. You can now use your new password to access LevelNLearn.</p>
               </div>
               <Button id="back-to-signin-after-reset-btn" block onClick={() => navigate('/')}>Back to Sign In</Button>
@@ -193,7 +193,7 @@ export function ResetPasswordPage() {
           {!isValidatingToken && !tokenError && !isSuccess && (
             <form onSubmit={handleResetPassword} className="stack" noValidate>
               <div className="reset-head">
-                <h2>Create a New Password</h2>
+                <h1 className="reset-title">Create a New Password</h1>
                 <p>
                   {accountEmail ? (
                     <>Choose a new password for <span className="reset-email">{accountEmail}</span></>
