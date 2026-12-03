@@ -10,6 +10,8 @@ import {
   TextInput, Select, useToast,
 } from './common/UIComponents.jsx';
 import QuizEditor from './QuizEditor.jsx';
+import AiFromFilePanel from './ai/AiFromFilePanel.jsx';
+import { saveAiSource } from './ai/aiSourceStore.js';
 import '../styles/globals.css';
 import '../styles/pages/dashboard.css';
 
@@ -42,6 +44,7 @@ export function HostDashboard() {
   const [genOpen, setGenOpen] = useState(false);
   const [topic, setTopic] = useState('');
   const [numQuestions, setNumQuestions] = useState('5');
+  const [aiOpts, setAiOpts] = useState({ sourceText: '', sourceName: '', difficulty: 'mixed', bloomLevel: 'understand' });
   const [generating, setGenerating] = useState(false);
   const [genError, setGenError] = useState('');
   const generatingRef = useRef(false);
@@ -146,8 +149,8 @@ export function HostDashboard() {
 
   const handleGenerate = async (e) => {
     e.preventDefault();
-    const cleanTopic = topic.trim();
-    if (!cleanTopic || generatingRef.current) return;
+    const cleanTopic = topic.trim() || (aiOpts.sourceName || '').replace(/\.[^.]+$/, '');
+    if ((!cleanTopic && !aiOpts.sourceText) || generatingRef.current) return;
     generatingRef.current = true;
     setGenerating(true);
     setGenError('');
@@ -155,17 +158,23 @@ export function HostDashboard() {
       const res = await fetch('/api/quizzes/generate', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) },
-        body: JSON.stringify({ token, topic: cleanTopic, numQuestions: parseInt(numQuestions, 10) }),
+        body: JSON.stringify({
+          token, topic: cleanTopic, numQuestions: parseInt(numQuestions, 10),
+          difficulty: aiOpts.difficulty, bloomLevel: aiOpts.bloomLevel,
+          ...(aiOpts.sourceText ? { sourceText: aiOpts.sourceText, sourceName: aiOpts.sourceName } : {}),
+        }),
       });
       const result = await res.json().catch(() => ({}));
       if (res.ok && result.success && result.data?.quiz) {
         const q = result.data.quiz;
+        saveAiSource(q.id, aiOpts);
         if (mounted.current) {
           setQuizzes((prev) => [
             { id: q.id, title: q.title, count: result.data.questionCount, topic: cleanTopic, creator_id: currentUser?.id },
             ...prev.filter((p) => p.id !== q.id),
           ]);
           setTopic('');
+          setAiOpts((o) => ({ ...o, sourceText: '', sourceName: '' }));
           setGenOpen(false);
         }
         toast.success(`Created "${q.title}".`);
@@ -426,7 +435,7 @@ export function HostDashboard() {
         footer={(
           <>
             <Button variant="ghost" onClick={closeGenerate} disabled={generating}>Cancel</Button>
-            <Button type="submit" form="generate-form" icon={<Sparkles />} loading={generating} disabled={!topic.trim()}>
+            <Button type="submit" form="generate-form" icon={<Sparkles />} loading={generating} disabled={!topic.trim() && !aiOpts.sourceText}>
               {generating ? 'Writing questions' : 'Generate quiz'}
             </Button>
           </>
@@ -440,9 +449,10 @@ export function HostDashboard() {
             value={topic}
             onChange={(e) => setTopic(e.target.value)}
             disabled={generating}
-            required
+            required={!aiOpts.sourceText}
             autoFocus
           />
+          <AiFromFilePanel value={aiOpts} onChange={setAiOpts} disabled={generating} />
           <Select label="Number of questions" value={numQuestions} onChange={(e) => setNumQuestions(e.target.value)} disabled={generating}>
             <option value="3">3 questions, quick round</option>
             <option value="5">5 questions, standard</option>

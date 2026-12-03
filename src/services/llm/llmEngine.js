@@ -2,6 +2,7 @@ import { generateWithGroq } from './groqProvider.js';
 import { generateWithGemini } from './geminiProvider.js';
 import { generateWithGrok } from './grokProvider.js';
 import { quizService } from '../quizService.js';
+import { buildQuizPrompt } from './promptBuilder.js';
 
 const QUIZ_SCHEMA_TEMPLATE = {
   title: "Quiz Title",
@@ -19,7 +20,7 @@ const QUIZ_SCHEMA_TEMPLATE = {
 /**
  * Sanitizes and validates the raw JSON response from an LLM.
  */
-function sanitizeAndParseQuiz(rawText) {
+export function sanitizeAndParseQuiz(rawText) {
   if (!rawText || typeof rawText !== 'string') {
     throw new Error('LLM returned an empty or non-text response');
   }
@@ -116,8 +117,10 @@ function withTimeout(promise, ms, label) {
  * Executes cascading Multi-LLM generation (Groq -> Gemini -> Grok).
  * Sanitizes output and persists directly into Supabase.
  */
-export async function generateAndPersistQuiz({ creatorId, lessonNotes, topic, numQuestions = 5 }) {
-  const promptText = `Topic: ${topic || 'General Knowledge'}\n` +
+export async function generateAndPersistQuiz({ creatorId, lessonNotes, topic, numQuestions = 5, sourceText, sourceName, difficulty, bloomLevel }) {
+  const promptText = (sourceText || difficulty || bloomLevel)
+    ? buildQuizPrompt({ topic, sourceText, sourceName, count: numQuestions, difficulty: difficulty || 'medium', bloomLevel: bloomLevel || 'understand' })
+    : `Topic: ${topic || 'General Knowledge'}\n` +
     `Number of Questions Required: ${numQuestions}\n` +
     `Lesson Notes/Source Text:\n${lessonNotes}\n\n` +
     `Generate a set of multiple-choice questions based on the provided topic and notes.`;

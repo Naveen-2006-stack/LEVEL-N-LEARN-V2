@@ -26,6 +26,14 @@ const question = z
 
 const questions = z.array(question).max(100);
 
+// AI-from-file fields (shared by quiz + single-question generation).
+const aiSourceFields = {
+  sourceText: optStr(15000),
+  sourceName: optStr(200),
+  difficulty: z.enum(['easy', 'medium', 'hard', 'mixed']).optional(),
+  bloomLevel: z.enum(['remember', 'understand', 'apply', 'analyze', 'evaluate', 'create']).optional(),
+};
+
 const idParam = z.object({ id: str(128).min(1) });
 
 export const schemas = {
@@ -65,6 +73,16 @@ export const schemas = {
       topic: optStr(300),
       numQuestions: z.coerce.number().int().min(1).max(20).optional(),
       token: optStr(2048),
+      ...aiSourceFields,
+    }),
+  },
+  generateQuestion: {
+    body: z.object({
+      topic: optStr(300),
+      token: optStr(2048),
+      avoid: z.array(str(1000)).max(50).optional(),
+      existing: z.object({ question_text: optStr(1000) }).passthrough().optional().nullable(),
+      ...aiSourceFields,
     }),
   },
 

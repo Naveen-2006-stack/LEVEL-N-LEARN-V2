@@ -6,6 +6,7 @@ import {
 import {
   Modal, Button, Card, Field, TextInput, TextArea, Select, Alert, Skeleton, Spinner, useToast,
 } from './common/UIComponents.jsx';
+import RegenerateQuestionButton from './ai/RegenerateQuestionButton.jsx';
 import '../styles/globals.css';
 import '../styles/pages/editor.css';
 
@@ -570,6 +571,7 @@ export function QuizEditor({ quizId, isOpen, onClose, onQuizSaved, currentUser }
               <div className="qe-qhead">
                 <h3>Question {qi + 1}</h3>
                 <div className="qe-tools">
+                  <RegenerateQuestionButton quizId={activeId} token={token} title={title} question={q} allQuestions={questions} onReplace={(fields) => patchQuestion(qi, fields)} />
                   <Button variant="secondary" size="sm" className="btn-icon" aria-label="Move question up" title="Move up"
                     disabled={qi === 0} onClick={() => moveQuestion(qi, -1)} icon={<ArrowUp size={18} aria-hidden="true" />} />
                   <Button variant="secondary" size="sm" className="btn-icon" aria-label="Move question down" title="Move down"
