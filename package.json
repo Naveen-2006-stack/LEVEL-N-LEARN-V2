@@ -13,6 +13,7 @@
     "check": "node --check src/server.js && node --check api/server.js && for f in src/routes/*.js src/controllers/*.js src/config/*.js src/utils/*.js src/services/*.js src/services/llm/*.js; do node --check \"$f\" || exit 1; done",
     "test": "playwright test",
     "test:redis": "node scripts/test-redis.js",
+    "test:fallback-store": "node scripts/test-fallback-store.js",
     "test:multiplayer": "playwright test tests/multiplayer.spec.js"
   },
   "dependencies": {

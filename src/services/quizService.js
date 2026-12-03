@@ -4,15 +4,16 @@ import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { hashPassword } from '../utils/cryptoUtils.js';
+import { createFallbackStore } from './fallbackStore.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
-const USERS_CACHE_FILE = path.resolve(__dirname, '../../.data/users_cache.json');
-const QUIZZES_CACHE_FILE = path.resolve(__dirname, '../../.data/quizzes_cache.json');
 
-// In-Memory User Store for resilient fallback during offline or test modes
-const inMemoryUsers = new Map();
-const inMemoryQuizzes = new Map();
+// Fallback stores for users/quizzes that Supabase refused to persist (RLS) or
+// could not reach. Backed by Redis so they survive serverless cold starts and
+// are shared across instances; see fallbackStore.js.
+const usersStore = createFallbackStore('users');
+const quizzesStore = createFallbackStore('quizzes');
 
 // Per-question round length (seconds). Mirrors the DB CHECK on
 // questions.time_limit_seconds (migration 20261203000000).
@@ -26,73 +27,38 @@ export function normalizeTimeLimit(value) {
   return Math.min(MAX_TIME_LIMIT_SECONDS, Math.max(MIN_TIME_LIMIT_SECONDS, n));
 }
 
-function saveQuizzesToDisk() {
+/**
+ * One-time import of the legacy `.data/*_cache.json` files (local dev only;
+ * they never survived on Vercel). Read-only: nothing is written to disk now.
+ */
+function importLegacyDiskCache(fileName, store) {
+  const file = path.resolve(__dirname, '../../.data', fileName);
   try {
-    const dir = path.dirname(QUIZZES_CACHE_FILE);
-    if (!fs.existsSync(dir)) {
-      fs.mkdirSync(dir, { recursive: true });
+    if (!fs.existsSync(file)) return;
+    const data = JSON.parse(fs.readFileSync(file, 'utf8'));
+    if (!Array.isArray(data)) return;
+    for (const [key, value] of data) {
+      store.get(key).then((existing) => {
+        if (existing === undefined) store.set(key, value);
+      });
     }
-    const serialized = Array.from(inMemoryQuizzes.entries());
-    fs.writeFileSync(QUIZZES_CACHE_FILE, JSON.stringify(serialized, null, 2), 'utf8');
+    console.log(`[FallbackStore] Imported ${data.length} legacy entries from .data/${fileName}; the file can be deleted.`);
   } catch (e) {
-    console.warn('[Quizzes Cache] Failed to persist quizzes to disk:', e.message);
+    console.warn(`[FallbackStore] Could not import legacy .data/${fileName}: ${e.message}`);
   }
 }
 
-function loadQuizzesFromDisk() {
-  try {
-    if (fs.existsSync(QUIZZES_CACHE_FILE)) {
-      const data = JSON.parse(fs.readFileSync(QUIZZES_CACHE_FILE, 'utf8'));
-      if (Array.isArray(data)) {
-        for (const [key, quiz] of data) {
-          inMemoryQuizzes.set(key, quiz);
-        }
-      }
-    }
-  } catch (e) {
-    console.warn('[Quizzes Cache] Failed to load quizzes from disk:', e.message);
-  }
+if (!process.env.VERCEL) {
+  importLegacyDiskCache('users_cache.json', usersStore);
+  importLegacyDiskCache('quizzes_cache.json', quizzesStore);
 }
-
-loadQuizzesFromDisk();
-
-function saveUsersToDisk() {
-  try {
-    const dir = path.dirname(USERS_CACHE_FILE);
-    if (!fs.existsSync(dir)) {
-      fs.mkdirSync(dir, { recursive: true });
-    }
-    const serialized = Array.from(inMemoryUsers.entries());
-    fs.writeFileSync(USERS_CACHE_FILE, JSON.stringify(serialized, null, 2), 'utf8');
-  } catch (e) {
-    console.warn('[Users Cache] Failed to persist users to disk:', e.message);
-  }
-}
-
-function loadUsersFromDisk() {
-  try {
-    if (fs.existsSync(USERS_CACHE_FILE)) {
-      const data = JSON.parse(fs.readFileSync(USERS_CACHE_FILE, 'utf8'));
-      if (Array.isArray(data)) {
-        for (const [key, user] of data) {
-          inMemoryUsers.set(key, user);
-        }
-      }
-    }
-  } catch (e) {
-    console.warn('[Users Cache] Failed to load users from disk:', e.message);
-  }
-}
-
-// Load cached accounts on startup
-loadUsersFromDisk();
 
 // Seed initial accounts in memory with deterministic salts matching persistent DB
 const defaultAdminHash = {
   hash: 'c341a79fc566f43a882ae9934ffd939af639cdb0a51a5be554726ffee491396b1c9aaa53993988dfc2b2d59897bcaf8fa67f252e726e04b80df37babc0d7876c',
   salt: '0349a86105011836a852e842211757d9',
 };
-inMemoryUsers.set('quizsrm@gmail.com', {
+usersStore.seed('quizsrm@gmail.com', {
   id: 'usr_super_admin_001',
   username: 'quizsrm',
   email: 'quizsrm@gmail.com',
@@ -108,7 +74,7 @@ const defaultStudentHash = {
   hash: '253b972f34108a3e72cee80af63484e82db33d66cebe79cd3034d4382495f5fb8295af16a689391f471b72dab9474874319a4252463bd0b11a6cf9778523bdc1',
   salt: '925ba020cce4949f709e8bb9eec94cdc',
 };
-inMemoryUsers.set('student123@srmist.edu.in', {
+usersStore.seed('student123@srmist.edu.in', {
   id: 'usr_student_001',
   username: 'student123',
   email: 'student123@srmist.edu.in',
@@ -124,7 +90,7 @@ const defaultScholarHash = {
   hash: '886bc487e57e6f7ace9a0f31831deb18756a84aabdc1112e3e6743dc309b3f75f2f5cb0217a4b98c08a96635c3ad743e5927d3bd7fe48e96deaf10acc7fb9a90',
   salt: '71d567212bc299f1ef5583e04d332770',
 };
-inMemoryUsers.set('scholar@srmist.edu.in', {
+usersStore.seed('scholar@srmist.edu.in', {
   id: 'usr_student_002',
   username: 'scholar',
   email: 'scholar@srmist.edu.in',
@@ -137,7 +103,7 @@ inMemoryUsers.set('scholar@srmist.edu.in', {
 });
 
 const defaultHostHash = hashPassword('password123', 'a1b2c3d4e5f60718293a4b5c6d7e8f90');
-inMemoryUsers.set('hostuser@srmist.edu.in', {
+usersStore.seed('hostuser@srmist.edu.in', {
   id: 'usr_host_001',
   username: 'hostuser',
   email: 'hostuser@srmist.edu.in',
@@ -161,7 +127,7 @@ const testFixtureEmails = [
 
 for (const tfEmail of testFixtureEmails) {
   const username = tfEmail.split('@')[0];
-  inMemoryUsers.set(tfEmail, {
+  usersStore.seed(tfEmail, {
     id: `usr_${username}`,
     username,
     email: tfEmail,
@@ -215,8 +181,9 @@ export const quizService = {
           data.email = cleanEmail;
         }
 
-        if (!data.password_hash && inMemoryUsers.has(cleanEmail)) {
-          const mem = inMemoryUsers.get(cleanEmail);
+        const memCred = !data.password_hash ? await usersStore.get(cleanEmail) : undefined;
+        if (memCred) {
+          const mem = memCred;
           return { ...mem, ...data, password_hash: mem.password_hash, salt: mem.salt };
         }
         return data;
@@ -225,7 +192,7 @@ export const quizService = {
       // Supabase query failed, fallback to memory
     }
 
-    const mem = inMemoryUsers.get(cleanEmail) || inMemoryUsers.get(netId);
+    const mem = (await usersStore.get(cleanEmail)) || (await usersStore.get(netId));
     if (!mem) return null;
 
     try {
@@ -244,7 +211,7 @@ export const quizService = {
         .maybeSingle();
 
       if (!upsertErr && upserted) {
-        inMemoryUsers.set(cleanEmail, upserted);
+        await usersStore.set(cleanEmail, upserted);
         return upserted;
       }
     } catch (e) {
@@ -273,7 +240,9 @@ export const quizService = {
       }
     } catch (e) {}
 
-    for (const u of inMemoryUsers.values()) {
+    const direct = await usersStore.get(cleanUsername);
+    if (direct?.username?.toLowerCase() === cleanUsername) return direct;
+    for (const u of await usersStore.values()) {
       if (u.username?.toLowerCase() === cleanUsername) {
         return u;
       }
@@ -325,7 +294,7 @@ export const quizService = {
 
       if (updateError) {
         if (updateError.code === '42501') {
-          console.warn(`[Supabase RLS Warning] Users update blocked by RLS (${updateError.message}). Operating in resilient disk-backed store mode.`);
+          console.warn(`[Supabase RLS Warning] Users update blocked by RLS (${updateError.message}). Operating in resilient Redis-backed fallback store mode.`);
           const fallbackUpdated = {
             ...existing,
             email: cleanEmail,
@@ -335,17 +304,15 @@ export const quizService = {
             role: assignedRole,
             is_verified: true,
           };
-          inMemoryUsers.set(cleanEmail, fallbackUpdated);
-          inMemoryUsers.set(username, fallbackUpdated);
-          saveUsersToDisk();
+          await usersStore.set(cleanEmail, fallbackUpdated);
+          await usersStore.set(username, fallbackUpdated);
           return fallbackUpdated;
         }
         throw new Error(`Failed to activate campus account: ${updateError.message}`);
       }
 
-      inMemoryUsers.set(cleanEmail, updatedUser);
-      inMemoryUsers.set(username, updatedUser);
-      saveUsersToDisk();
+      await usersStore.set(cleanEmail, updatedUser);
+      await usersStore.set(username, updatedUser);
       return updatedUser;
     }
 
@@ -373,7 +340,7 @@ export const quizService = {
         throw err;
       }
       if (insertError.code === '42501') {
-        console.warn(`[Supabase RLS Warning] Users insert blocked by RLS (${insertError.message}). Operating in resilient disk-backed store mode.`);
+        console.warn(`[Supabase RLS Warning] Users insert blocked by RLS (${insertError.message}). Operating in resilient Redis-backed fallback store mode.`);
         const fallbackUser = {
           id: userId,
           username,
@@ -385,17 +352,15 @@ export const quizService = {
           is_verified: true,
           created_at: new Date().toISOString(),
         };
-        inMemoryUsers.set(cleanEmail, fallbackUser);
-        inMemoryUsers.set(username, fallbackUser);
-        saveUsersToDisk();
+        await usersStore.set(cleanEmail, fallbackUser);
+        await usersStore.set(username, fallbackUser);
         return fallbackUser;
       }
       throw new Error(`Failed to create campus account: ${insertError.message}`);
     }
 
-    inMemoryUsers.set(cleanEmail, newUser);
-    inMemoryUsers.set(username, newUser);
-    saveUsersToDisk();
+    await usersStore.set(cleanEmail, newUser);
+    await usersStore.set(username, newUser);
     return newUser;
   },
 
@@ -520,7 +485,7 @@ export const quizService = {
 
     if (quizError) {
       if (quizError.code === '42501') {
-        console.warn(`[Supabase RLS Warning] Quizzes insert blocked by RLS (${quizError.message}). Operating in resilient disk-backed store mode.`);
+        console.warn(`[Supabase RLS Warning] Quizzes insert blocked by RLS (${quizError.message}). Operating in resilient Redis-backed fallback store mode.`);
         const fallbackQuizId = `q_custom_${Date.now()}`;
         const fallbackQuiz = {
           id: fallbackQuizId,
@@ -540,8 +505,7 @@ export const quizService = {
             created_at: new Date().toISOString(),
           }))
         };
-        inMemoryQuizzes.set(fallbackQuizId, fallbackQuiz);
-        saveQuizzesToDisk();
+        await quizzesStore.set(fallbackQuizId, fallbackQuiz);
         return fallbackQuiz;
       }
       throw new Error(`Failed to create quiz: ${quizError.message}`);
@@ -577,8 +541,8 @@ export const quizService = {
    */
   async getQuizOwner(quizId) {
     if (!quizId) return null;
-    if (inMemoryQuizzes.has(quizId)) {
-      const q = inMemoryQuizzes.get(quizId);
+    const q = await quizzesStore.get(quizId);
+    if (q) {
       return { id: q.id, creator_id: q.creator_id };
     }
     const { data, error } = await supabase
@@ -595,8 +559,9 @@ export const quizService = {
    * Retrieves a single quiz by ID with all nested questions.
    */
   async getQuizById(quizId) {
-    if (inMemoryQuizzes.has(quizId)) {
-      return inMemoryQuizzes.get(quizId);
+    const cachedQuiz = await quizzesStore.get(quizId);
+    if (cachedQuiz) {
+      return cachedQuiz;
     }
     const { data: quiz, error: quizError } = await supabase
       .from('quizzes')
@@ -605,9 +570,6 @@ export const quizService = {
       .single();
 
     if (quizError || !quiz) {
-      if (inMemoryQuizzes.has(quizId)) {
-        return inMemoryQuizzes.get(quizId);
-      }
       if (quizId.startsWith('q_') || quizId === 'mock_quiz') {
         return {
           id: quizId,
@@ -670,7 +632,7 @@ export const quizService = {
       .order('created_at', { ascending: false })
       .range(offset, offset + limit - 1);
 
-    const memoryList = Array.from(inMemoryQuizzes.values()).map((q) => ({
+    const memoryList = (await quizzesStore.values()).map((q) => ({
       id: q.id,
       title: q.title,
       description: q.description || '',
@@ -714,8 +676,8 @@ export const quizService = {
    * Updates an existing quiz and replaces/modifies its nested questions.
    */
   async updateQuiz(quizId, { title, description, questions }) {
-    if (inMemoryQuizzes.has(quizId)) {
-      const existing = inMemoryQuizzes.get(quizId);
+    const existing = await quizzesStore.get(quizId);
+    if (existing) {
       if (title !== undefined) existing.title = title.trim();
       if (description !== undefined) existing.description = description.trim();
       if (questions !== undefined) {
@@ -731,8 +693,7 @@ export const quizService = {
           created_at: q.created_at || new Date().toISOString(),
         }));
       }
-      inMemoryQuizzes.set(quizId, existing);
-      saveQuizzesToDisk();
+      await quizzesStore.set(quizId, existing);
       return existing;
     }
 
@@ -799,9 +760,8 @@ export const quizService = {
    * Deletes a quiz and all cascade questions.
    */
   async deleteQuiz(quizId) {
-    if (inMemoryQuizzes.has(quizId)) {
-      inMemoryQuizzes.delete(quizId);
-      saveQuizzesToDisk();
+    if (await quizzesStore.has(quizId)) {
+      await quizzesStore.delete(quizId);
       return { success: true, quizId };
     }
 
