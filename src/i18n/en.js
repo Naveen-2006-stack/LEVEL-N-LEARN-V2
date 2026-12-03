@@ -7,6 +7,7 @@ export default {
   'shell.homeAria': 'LevelNLearn home',
   'shell.mainNav': 'Main',
   'shell.dashboard': 'Dashboard',
+  'shell.progress': 'Progress',
   'shell.admin': 'Admin console',
   'shell.signIn': 'Sign in',
   'shell.register': 'Register',

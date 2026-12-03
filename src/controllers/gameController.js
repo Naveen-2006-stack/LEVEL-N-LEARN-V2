@@ -1,6 +1,7 @@
 import { gameEngineService } from '../services/gameEngineService.js';
 import { verifyAuthToken } from '../utils/cryptoUtils.js';
 import { supabase } from '../config/supabase.js';
+import { lobbyIdentityService } from '../services/lobbyIdentityService.js'; // lobby-identity
 
 // Helper to broadcast via Supabase Realtime from the server (REST broadcast).
 // Realtime fan-out is best-effort: a broadcast failure must never fail the
@@ -24,7 +25,7 @@ async function broadcastToRoom(roomPin, event, data) {
 export const gameController = {
   joinRoom: async (request, reply) => {
     try {
-      const { roomPin, username, userId, token, rejoinPlayerId, rejoinToken } = request.body || {};
+      const { roomPin, username, userId, token, rejoinPlayerId, rejoinToken, nickname, avatar, probe } = request.body || {};
 
       // 1. Validate roomPin: must be present, non-empty string without whitespace-only (E1)
       if (!roomPin || typeof roomPin !== 'string' || !roomPin.trim()) {
@@ -42,7 +43,10 @@ export const gameController = {
 
       // playerId is NEVER accepted from the client -- gameEngineService.joinPlayer
       // resumes it from rejoinToken/account mapping or mints a fresh one.
-      const result = await gameEngineService.joinPlayer(trimmedPin, { username, userId, rejoinPlayerId, rejoinToken });
+      const result = await gameEngineService.joinPlayer(trimmedPin, { username, userId, rejoinPlayerId, rejoinToken, nickname, avatar, probe });
+
+      // lobby-identity: probe tells the client to show the nickname/avatar step first
+      if (result.probe) return reply.send({ success: true, data: { needsIdentity: true, isHost: false } });
 
       // Broadcast to all players in room (never includes the secret playerToken)
       await broadcastToRoom(trimmedPin, 'player_joined', {
@@ -50,6 +54,8 @@ export const gameController = {
         username: result.username,
         totalPlayers: Object.keys(result.players).length,
         activePlayers: result.players,
+        profiles: result.profiles, // lobby-identity
+        teamCount: result.teamCount,
       });
 
       // Return full current game state + the player's private join token
@@ -62,10 +68,13 @@ export const gameController = {
           playerToken: result.playerToken,
           username: result.username,
           activePlayers: result.players,
+          profiles: result.profiles, // lobby-identity
+          teamCount: result.teamCount,
           gameState: result.gameState
         }
       });
     } catch (err) {
+      if (err.statusCode === 400) return reply.code(400).send({ error: err.message }); // lobby-identity
       if (err.message?.includes('does not exist') || err.message?.includes('expired')) {
         return reply.code(404).send({ error: err.message });
       }
@@ -75,7 +84,7 @@ export const gameController = {
 
   hostAction: async (request, reply) => {
     try {
-      const { roomPin, actionType, token } = request.body || {};
+      const { roomPin, actionType, token, teamCount, playerId: targetPlayerId, team } = request.body || {};
 
       // Validate roomPin
       if (!roomPin || typeof roomPin !== 'string' || !roomPin.trim()) {
@@ -108,13 +117,60 @@ export const gameController = {
           message: 'Next question is active'
         });
         return reply.send({ success: true });
+      } else if (actionType === 'set_teams' || actionType === 'move_player') { // lobby-identity
+        const snap = actionType === 'set_teams'
+          ? await lobbyIdentityService.hostSetTeams(trimmedPin, hostId, Number(teamCount))
+          : await lobbyIdentityService.hostMovePlayer(trimmedPin, hostId, targetPlayerId, team);
+        await broadcastToRoom(trimmedPin, 'lobby_update', snap);
+        const lb = await gameEngineService.getLeaderboard(trimmedPin);
+        await broadcastToRoom(trimmedPin, 'leaderboard_update', { leaderboard: lb, teamBoard: await gameEngineService.getTeamBoard(trimmedPin, lb) });
+        return reply.send({ success: true, data: snap });
+      } else if (actionType === 'set_sound') {
+        const result = await gameEngineService.setRoomSound(trimmedPin, hostId, request.body?.value === true);
+        await broadcastToRoom(trimmedPin, 'room_settings', { sound: result.sound });
+        return reply.send({ success: true, sound: result.sound });
       } else {
         return reply.code(400).send({ error: 'Unknown host action type' });
       }
     } catch (err) {
       if (err.statusCode === 409) return reply.code(409).send({ success: false, error: err.message, code: err.code || 'CONFLICT' });
+      if (err.statusCode === 400 || err.statusCode === 404) return reply.code(err.statusCode).send({ success: false, error: err.message }); // lobby-identity
       const isAuthErr = err.message?.includes('Unauthorized') || err.message?.includes('invalid room');
       return reply.code(isAuthErr ? 403 : 500).send({ error: `Host action failed: ${err.message}` });
+    }
+  },
+
+  // lobby-identity: current leaderboard + team board for a player (playerToken) or the host (token).
+  getLeaderboard: async (request, reply) => {
+    try {
+      const { roomPin, playerToken, token } = request.query || {};
+      const pin = typeof roomPin === 'string' ? roomPin.trim() : '';
+      if (!pin) return reply.code(400).send({ error: 'Room PIN is required' });
+      const ok = await gameEngineService.canViewRoom(pin, { playerToken, hostToken: token });
+      if (!ok) return reply.code(401).send({ error: 'Unauthorized' });
+      const leaderboard = await gameEngineService.getLeaderboard(pin);
+      return reply.send({ success: true, data: { leaderboard, teamBoard: await gameEngineService.getTeamBoard(pin, leaderboard) } });
+    } catch (err) {
+      return reply.code(500).send({ error: `Failed to load leaderboard: ${err.message}` });
+    }
+  },
+
+  // Host-only aggregate answer counts for the current question (projector view).
+  hostStats: async (request, reply) => {
+    try {
+      const { roomPin, token } = request.body || {};
+      if (!roomPin || typeof roomPin !== 'string' || !roomPin.trim()) {
+        return reply.code(400).send({ error: 'Room PIN is required and cannot be empty' });
+      }
+      const decoded = verifyAuthToken(token);
+      if (!decoded || !decoded.userId) {
+        return reply.code(401).send({ error: 'Unauthorized: Invalid or missing host session token' });
+      }
+      const stats = await gameEngineService.getHostStats(roomPin.trim(), decoded.userId);
+      return reply.send({ success: true, data: stats });
+    } catch (err) {
+      const isAuthErr = err.message?.includes('Unauthorized') || err.message?.includes('invalid room');
+      return reply.code(isAuthErr ? 403 : 500).send({ error: `Failed to load stats: ${err.message}` });
     }
   },
 
@@ -145,7 +201,7 @@ export const gameController = {
 
       // 3. Broadcast updated leaderboard with red warning badges
       const leaderboard = await gameEngineService.getLeaderboard(roomPin);
-      await broadcastToRoom(roomPin, 'leaderboard_update', { leaderboard });
+      await broadcastToRoom(roomPin, 'leaderboard_update', { leaderboard, teamBoard: await gameEngineService.getTeamBoard(roomPin, leaderboard) });
 
       return reply.send({
         success: true,
@@ -160,7 +216,7 @@ export const gameController = {
 
   submitAnswer: async (request, reply) => {
     try {
-      const { roomPin, playerToken, questionIndex, selectedOption, responseTimeMs } = request.body || {};
+      const { roomPin, playerToken, questionIndex, selectedOption, answer, responseTimeMs } = request.body || {};
 
       if (!roomPin || typeof roomPin !== 'string' || !roomPin.trim()) {
         return reply.code(400).send({ error: 'Room PIN is required and cannot be empty' });
@@ -175,12 +231,13 @@ export const gameController = {
         playerToken,
         questionIndex,
         selectedOption,
+        answer,
         responseTimeMs,
       });
 
       // Broadcast updated live leaderboard to room
       const leaderboard = await gameEngineService.getLeaderboard(trimmedPin);
-      await broadcastToRoom(trimmedPin, 'leaderboard_update', { leaderboard });
+      await broadcastToRoom(trimmedPin, 'leaderboard_update', { leaderboard, teamBoard: await gameEngineService.getTeamBoard(trimmedPin, leaderboard) });
       // Per-player result event. correctOption is deliberately NOT in this room-wide
       // broadcast: other players may not have answered yet and would see the key.
       await broadcastToRoom(trimmedPin, 'answer_result', {
@@ -199,6 +256,8 @@ export const gameController = {
         isCorrect: result.isCorrect,
         // Revealed only in the submitter's own response, after their answer is recorded.
         correctOption: result.correctOption ?? null,
+        correctOptions: result.correctOptions ?? null,
+        correctAnswerText: result.correctAnswerText ?? null,
         pointsAwarded: result.pointsAwarded,
         newTotalScore: result.newTotalScore,
         currentStreak: result.currentStreak,
@@ -238,6 +297,7 @@ export const gameController = {
       await broadcastToRoom(trimmedPin, 'game_over', {
         message: 'Game Session Ended by Host',
         finalLeaderboard: result.finalLeaderboard,
+        teamBoard: result.teamBoard, // lobby-identity
       });
 
       return reply.send({ success: true });

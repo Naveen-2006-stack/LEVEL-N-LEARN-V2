@@ -9,10 +9,18 @@ import { fileURLToPath } from 'url';
 import { config } from './config/env.js';
 import { supabase } from './config/supabase.js';
 import { quizRoutes } from './routes/quizRoutes.js';
+import { bankRoutes } from './routes/bankRoutes.js';
 import { uploadRoutes } from './routes/uploadRoutes.js';
 import { gameRoutes } from './routes/gameRoutes.js';
+import { reportRoutes } from './routes/reportRoutes.js';
 import { checkRedisHealth, closeRedis, redisReady, getLiveRedisClient } from './config/redis.js';
+import { progressRoutes } from './routes/progressRoutes.js';
+import { assignmentRoutes } from './routes/assignmentRoutes.js';
 import { rateLimits } from './utils/rateLimits.js';
+import { initServerSentry, captureServerError, monitoringCsp } from './utils/observability.js';
+
+await initServerSentry();
+const extraCsp = monitoringCsp();
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -53,11 +61,11 @@ await server.register(fastifyHelmet, {
 const supabaseOrigin = (() => { try { return new URL(config.supabase.url).origin; } catch { return ''; } })();
 const spaCsp = [
   "default-src 'self'",
-  "script-src 'self'",
+  `script-src 'self' ${extraCsp.script.join(' ')}`.trim(),
   "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
   "font-src 'self' https://fonts.gstatic.com data:",
   "img-src 'self' data: blob: https:",
-  `connect-src 'self' ${supabaseOrigin} ${supabaseOrigin.replace(/^http/, 'ws')} https://*.supabase.co wss://*.supabase.co`.replace(/\s+/g, ' '),
+  `connect-src 'self' ${supabaseOrigin} ${supabaseOrigin.replace(/^http/, 'ws')} https://*.supabase.co wss://*.supabase.co ${extraCsp.connect.join(' ')}`.replace(/\s+/g, ' '),
   "frame-ancestors 'none'",
   "base-uri 'self'",
   "form-action 'self'",
@@ -205,6 +213,7 @@ server.setErrorHandler((err, request, reply) => {
   const code = err.code && !err.code.startsWith('FST_') && /^[A-Z_]+$/.test(err.code) ? err.code : (CODE_BY_STATUS[status] || (status >= 500 ? 'INTERNAL_ERROR' : 'BAD_REQUEST'));
 
   if (status >= 500) {
+    captureServerError(err);
     request.log.error({ err: { message: err.message, stack: config.isProd ? undefined : err.stack }, url: redactUrl(request.raw.url) }, 'Unhandled request error');
   }
   const message = status >= 500 && config.isProd ? 'Internal server error' : err.message;
@@ -223,8 +232,12 @@ server.setNotFoundHandler((request, reply) => {
 
 // 4. REST API Routes
 await server.register(quizRoutes, { prefix: '/api' });
+await server.register(bankRoutes, { prefix: '/api' });
 await server.register(uploadRoutes, { prefix: '/api' });
 await server.register(gameRoutes, { prefix: '/api' });
+await server.register(reportRoutes, { prefix: '/api' });
+await server.register(progressRoutes, { prefix: '/api' });
+await server.register(assignmentRoutes, { prefix: '/api' });
 
 // 6. Start server (only when run directly / self-hosted; Vercel imports the handler below)
 let shuttingDown = false;

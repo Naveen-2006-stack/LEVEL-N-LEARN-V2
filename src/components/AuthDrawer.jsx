@@ -1,3 +1,4 @@
+import { takeReturnTo } from './homework/hwApi.js';
 import React, { useState, useEffect, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Eye, EyeOff } from 'lucide-react';
@@ -120,7 +121,10 @@ export function AuthDrawer({ isOpen, onClose, initialTab = 'signin', pendingRoom
         setErrorMessage(error.message || t('auth.invalidCreds'));
       } else if (data?.user) {
         onClose();
-        if (pendingRoomPin) {
+        const returnTo = takeReturnTo();
+        if (returnTo) {
+          navigate(returnTo);
+        } else if (pendingRoomPin) {
           navigate(`/arena/${pendingRoomPin}`);
         } else if (data.user.role === 'super_admin' || data.user.email === 'quizsrm@gmail.com') {
           navigate('/admin-console');

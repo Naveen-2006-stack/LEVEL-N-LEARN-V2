@@ -1,0 +1,51 @@
+/* Homework (player, host dialog, host list). Tokens only. */
+.hw { max-width: 720px; margin-inline: auto; padding: clamp(20px, 4vw, 40px) var(--gutter, 16px) 72px; display: flex; flex-direction: column; gap: 16px; }
+.hw-wide { max-width: var(--container); }
+.hw-card { display: flex; flex-direction: column; gap: 14px; min-width: 0; }
+.hw-card h1, .hw-card h2 { overflow-wrap: anywhere; }
+.hw-kicker { color: var(--brand-text); font-weight: 800; text-transform: uppercase; letter-spacing: 0.06em; font-size: 14px; }
+.hw-note { color: var(--muted); overflow-wrap: anywhere; }
+.hw-facts { display: flex; flex-wrap: wrap; gap: 24px; margin: 0; }
+.hw-facts dt { color: var(--muted); font-size: 14px; }
+.hw-facts dd { margin: 0; font-weight: 800; display: inline-flex; gap: 6px; align-items: center; }
+.hw-count { color: var(--muted); font-weight: 700; }
+.hw-q { line-height: 1.25; }
+.hw-img { max-width: 100%; max-height: 280px; object-fit: contain; border-radius: var(--r-card); border: var(--bw-hair) solid var(--line); align-self: center; }
+.hw-answer { display: flex; flex-direction: column; gap: 14px; }
+.hw-opts { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr)); gap: 10px; }
+.hw-order { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.hw-order li { display: flex; align-items: center; gap: 8px; padding: 8px 10px; background: var(--sheet); border: var(--bw-hair) solid var(--line); border-radius: var(--r-field); }
+.hw-order-num { font-weight: 800; color: var(--muted); min-width: 1.5em; }
+.hw-order-text { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
+.hw-feedback { display: flex; flex-direction: column; gap: 10px; padding: 14px; border-radius: var(--r-card); border: var(--bw) solid var(--line); background: var(--sheet); }
+.hw-feedback p { display: flex; gap: 8px; align-items: center; font-weight: 800; }
+.hw-feedback.is-correct { border-color: var(--success); }
+.hw-feedback.is-correct p:first-child { color: var(--success-text); }
+.hw-feedback.is-wrong { border-color: var(--danger); }
+.hw-feedback.is-wrong p:first-child { color: var(--danger-text); }
+.hw-correct-text { font-weight: 400 !important; overflow-wrap: anywhere; }
+.hw-score { font-size: 1.25rem; font-weight: 800; }
+.hw-review { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.hw-review li { display: flex; gap: 10px; padding: 10px; border-radius: var(--r-field); border: var(--bw-hair) solid var(--line); overflow-wrap: anywhere; }
+.hw-review li.is-correct .hw-review-mark { color: var(--success-text); }
+.hw-review li.is-wrong .hw-review-mark { color: var(--danger-text); }
+
+.hw-head { display: flex; justify-content: space-between; align-items: flex-end; gap: 12px; flex-wrap: wrap; }
+.hw-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 12px; }
+.hw-row { display: flex; justify-content: space-between; gap: 14px; flex-wrap: wrap; align-items: center; }
+.hw-row-main { min-width: 0; flex: 1 1 240px; }
+.hw-row-main h2 { overflow-wrap: anywhere; }
+.hw-row-actions { display: flex; gap: 8px; align-items: center; }
+
+.hw-form { display: flex; flex-direction: column; gap: 14px; }
+.hw-check { display: flex; gap: 10px; align-items: center; min-height: 44px; }
+.hw-link { display: flex; gap: 8px; flex-wrap: wrap; }
+.hw-link input { flex: 1 1 220px; min-width: 0; padding: 10px 12px; border: var(--bw) solid var(--line); border-radius: var(--r-field); background: var(--paper); color: var(--ink); font: inherit; }
+
+.hw-results { display: flex; flex-direction: column; gap: 12px; }
+.hw-table-wrap { overflow-x: auto; }
+.hw-table { width: 100%; border-collapse: collapse; }
+.hw-table th, .hw-table td { text-align: left; padding: 8px 10px; border-bottom: var(--bw-hair) solid var(--line); }
+.hw-acc { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.hw-acc li { display: flex; justify-content: space-between; gap: 12px; overflow-wrap: anywhere; }
+.hw-acc b { flex: none; }

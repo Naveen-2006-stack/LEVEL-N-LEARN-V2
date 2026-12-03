@@ -141,6 +141,7 @@ test.describe('SRMIST Campus Gateway — Complete Existing Account & Lifecycle S
       await expect(pinInput).toHaveValue(pin);
       await studentPage.click('#submit-join-pin-btn');
       await studentPage.waitForURL(`**/arena/${pin}`);
+      await studentPage.getByRole('button', { name: 'Join game' }).click(); // lobby-identity step
       await expect(studentPage.locator('text=Waiting for Host to Launch')).toBeVisible();
 
       // 5. Host sees player count updated and start button enabled

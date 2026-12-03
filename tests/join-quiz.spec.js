@@ -84,6 +84,7 @@ test.describe('LevelNLearn Join Quiz & PIN Validation Suite', () => {
 
     // 4. Verify successful transition to live arena
     await page.waitForURL(`**/arena/${roomPin}`);
+    await page.getByRole('button', { name: 'Join game' }).click(); // lobby-identity step
     await expect(page.getByText(`Live room PIN: ${roomPin}`)).toBeVisible();
     await expect(page.getByRole('heading', { name: /You.re in/ })).toBeVisible();
     await expect(page.getByText('Waiting for host to launch.')).toBeVisible();

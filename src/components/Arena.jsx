@@ -6,12 +6,27 @@ import {
 } from 'lucide-react';
 import authService from '../services/authService.js';
 import { useAntiCheat } from '../hooks/useAntiCheat.js';
+import { track } from '../utils/analytics.js';
 import { supabase, supabaseConfigured } from '../lib/supabaseClient.js';
 import {
   Alert, Avatar, Button, Skeleton, Modal, AnswerOption, TimerRing, ProgressBar, EmptyState,
 } from './common/UIComponents.jsx';
+import AnswerInput from './arena/AnswerInput.jsx';
+import { QUESTION_TYPE_LABELS } from '../shared/questionTypes.js';
+import LobbyIdentity, { AvatarBadge } from './arena/LobbyIdentity.jsx'; // lobby-identity
+import { TeamsPanel, TeamBoard } from './arena/TeamsPanel.jsx'; // lobby-identity
+import { defaultNickname, defaultAvatar } from '../shared/avatars.js'; // lobby-identity
 import '../styles/globals.css';
 import '../styles/pages/arena.css';
+import PracticeMode from './practice/PracticeMode.jsx';
+// --- projector / QR / sound (feature) ---
+import { Presentation } from 'lucide-react';
+import QrJoin from './arena/QrJoin.jsx';
+import ProjectorView from './arena/ProjectorView.jsx';
+import SoundControls from './arena/SoundControls.jsx';
+import { useArenaSound } from '../hooks/useArenaSound.js';
+import { useHostStats } from '../hooks/useHostStats.js';
+// --- end projector / QR / sound ---
 
 // Fallback round length when a question carries no time_limit_seconds
 // (matches the server default in quizService.normalizeTimeLimit).
@@ -40,6 +55,7 @@ function Leaderboard({ leaderboard, myId, myName }) {
   const row = (p, idx) => (
     <li key={p.playerId || `${p.username}-${idx}`} className={`board-row${isMe(p) ? ' is-me' : ''}`} aria-current={isMe(p) ? 'true' : undefined}>
       <span className="rank">{idx + 1}</span>
+      {p.avatar && <AvatarBadge avatar={p.avatar} size={24} />}
       <span className="name" title={p.username}>{isMe(p) ? 'You' : displayName(p.username)}</span>
       {p.hasViolation && <span className="flag">Flagged</span>}
       <span className="pts">{p.score}</span>
@@ -82,7 +98,7 @@ function Podium({ leaderboard, myId, myName }) {
         const p = top[i];
         return (
           <div key={p.playerId || i} role="listitem" className={`podium-col p${i + 1}${isMe(p) ? ' is-me' : ''}`}>
-            <Avatar name={p.username} size={44} />
+            {p.avatar ? <AvatarBadge avatar={p.avatar} size={44} /> : <Avatar name={p.username} size={44} />}
             <div className="who" title={p.username}>{isMe(p) ? 'You' : displayName(p.username)}</div>
             <div className="score">{p.score} pts</div>
             <div className="podium-block" aria-label={`Place ${i + 1}`}>{i + 1}</div>
@@ -102,6 +118,8 @@ export function Arena({ roomPin, onStatusChange }) {
   const navigate = useNavigate();
   const reduceMotion = useReducedMotion();
   const currentUser = authService.getCurrentUser();
+  const [practiceSessionId, setPracticeSessionId] = useState(null);
+  const [practiceOpen, setPracticeOpen] = useState(false);
   const username = currentUser?.email || 'netid@srmist.edu.in';
   const userId = currentUser?.id;
   const userToken = currentUser?.token;
@@ -114,6 +132,9 @@ export function Arena({ roomPin, onStatusChange }) {
   const [gameState, setGameState] = useState({ status: 'connecting', currentQuestionIndex: 0, questions: [], hostId: null });
   const [players, setPlayers] = useState({});
   const [leaderboard, setLeaderboard] = useState([]);
+  const [profiles, setProfiles] = useState({}); // lobby-identity
+  const [teamCount, setTeamCount] = useState(0);
+  const [teamBoard, setTeamBoard] = useState([]);
   const [playerId, setPlayerId] = useState(null);
 
   const [hasAnswered, setHasAnswered] = useState(false);
@@ -132,6 +153,7 @@ export function Arena({ roomPin, onStatusChange }) {
   const [rankStart, setRankStart] = useState(null);
   const [exitOpen, setExitOpen] = useState(false);
   const [hostBusy, setHostBusy] = useState(false);
+  const [projector, setProjector] = useState(false); // projector / QR / sound
 
   // Mutable mirrors so timers/handlers never read stale state.
   const channelRef = useRef(null);
@@ -158,6 +180,21 @@ export function Arena({ roomPin, onStatusChange }) {
   const storePlayerSession = (pId, pToken) => {
     try { sessionStorage.setItem(sessionStorageKey, JSON.stringify({ playerId: pId, playerToken: pToken })); } catch (e) { /* storage unavailable */ }
   };
+
+  // lobby-identity: nickname/avatar chosen for this room, kept for the tab session
+  const identityStorageKey = `arena_identity_${roomPin}`;
+  const loadStoredIdentity = () => {
+    try {
+      const raw = sessionStorage.getItem(identityStorageKey);
+      return raw ? JSON.parse(raw) : null;
+    } catch (e) { return null; }
+  };
+  const submitIdentity = (identity) => {
+    try { sessionStorage.setItem(identityStorageKey, JSON.stringify(identity)); } catch (e) { /* storage unavailable */ }
+    setRetryNonce((n) => n + 1);
+  };
+  const setTeamsAction = (count) => hostAction('/api/game/host-action', { actionType: 'set_teams', teamCount: count }, 'Could not change teams.');
+  const moveToTeam = (pid, team) => hostAction('/api/game/host-action', { actionType: 'move_player', playerId: pid, team }, 'Could not move that player.');
 
   const isHost = useMemo(() => {
     // Host controls only appear when the server says this account owns the room (host_id match).
@@ -190,6 +227,8 @@ export function Arena({ roomPin, onStatusChange }) {
       isCorrect: !!data.isCorrect,
       pointsAwarded: data.pointsAwarded || 0,
       correctOption: Number.isInteger(data.correctOption) ? data.correctOption : null,
+      correctOptions: Array.isArray(data.correctOptions) ? data.correctOptions : null,
+      correctAnswerText: data.correctAnswerText || null,
       timedOut,
     });
     if (typeof data.newTotalScore === 'number') setScore(data.newTotalScore);
@@ -269,6 +308,9 @@ export function Arena({ roomPin, onStatusChange }) {
           storePlayerSession(data.playerId, data.playerToken);
         }
         setPlayers(data.activePlayers || {});
+        if (data.gameState?.sessionId) setPracticeSessionId(data.gameState.sessionId);
+        setProfiles(data.profiles || {}); // lobby-identity
+        setTeamCount(data.teamCount || 0);
         setGameState(data.gameState);
         if (Array.isArray(data.gameState?.questions)) questionsRef.current = data.gameState.questions;
         if (data.gameState?.status === 'active') {
@@ -285,6 +327,13 @@ export function Arena({ roomPin, onStatusChange }) {
       }
       case 'player_joined':
         setPlayers(data.activePlayers || {});
+        if (data.profiles) setProfiles(data.profiles); // lobby-identity
+        if (data.teamCount !== undefined) setTeamCount(data.teamCount);
+        break;
+      case 'lobby_update': // lobby-identity: host changed teams
+        setPlayers(data.players || {});
+        setProfiles(data.profiles || {});
+        setTeamCount(data.teamCount || 0);
         break;
       case 'game_started':
       case 'question_active':
@@ -293,16 +342,22 @@ export function Arena({ roomPin, onStatusChange }) {
         setRankStart(null);
         startTimer(data.currentQuestionIndex, data.timeLimitSeconds);
         break;
+      case 'room_settings':
+        setGameState((prev) => ({ ...prev, sound: !!data.sound }));
+        break;
       case 'answer_result':
         // Room-wide broadcast: ignore other players' results. The player's own
         // result (with the correct option) comes from the HTTP submit response.
         break;
       case 'leaderboard_update':
         setLeaderboard(data.leaderboard || []);
+        setTeamBoard(data.teamBoard || []); // lobby-identity
         break;
       case 'game_over':
+        track('finish_game');
         setGameState((prev) => ({ ...prev, status: 'completed' }));
         setLeaderboard(data.finalLeaderboard || []);
+        setTeamBoard(data.teamBoard || []); // lobby-identity
         stopTimer();
         break;
       case 'kicked':
@@ -359,7 +414,20 @@ export function Arena({ roomPin, onStatusChange }) {
 
     const join = async (attempt) => {
       const stored = loadStoredPlayerSession();
+      const identity = loadStoredIdentity(); // lobby-identity
       try {
+        // lobby-identity: a new player picks nickname + avatar before joining (host is exempt)
+        if (!stored?.playerToken && !identity) {
+          const probeRes = await postJson('/api/game/join', { roomPin, username, userId, token: userToken, probe: true });
+          let probe = null;
+          try { probe = await probeRes.json(); } catch (e) { /* ignore */ }
+          if (cancelled) return;
+          if (probe?.success && probe.data?.needsIdentity) {
+            setRetryInfo(null);
+            setConnectionState('IDENTITY');
+            return;
+          }
+        }
         const res = await postJson('/api/game/join', {
           roomPin,
           username,
@@ -367,6 +435,8 @@ export function Arena({ roomPin, onStatusChange }) {
           token: userToken,
           rejoinPlayerId: stored?.playerId,
           rejoinToken: stored?.playerToken,
+          nickname: identity?.nickname,
+          avatar: identity?.avatar,
         });
         let data = null;
         try { data = await res.json(); } catch (e) { /* non-JSON error body */ }
@@ -447,19 +517,20 @@ export function Arena({ roomPin, onStatusChange }) {
   });
 
   /* ---------- actions ---------- */
-  const submitAnswer = useCallback((optionIndex) => {
+  const submitAnswer = useCallback((answer) => {
     if (answeredRef.current || isHostRef.current || !playerTokenRef.current) return;
     const elapsed = Date.now() - startedAtRef.current;
     if (elapsed >= limitMsRef.current) return;
     answeredRef.current = true;
     setHasAnswered(true);
-    setSelectedOption(optionIndex);
+    setSelectedOption(answer);
     setSubmitError('');
     postJson('/api/game/submit', {
       roomPin,
       playerToken: playerTokenRef.current,
       questionIndex: questionIndexRef.current,
-      selectedOption: optionIndex,
+      answer,
+      ...(Number.isInteger(answer) ? { selectedOption: answer } : {}),
       responseTimeMs: Math.max(0, Math.min(limitMsRef.current, elapsed)),
     }).then((res) => res.json()).then((data) => {
       if (data?.success) applyAnswerResult(data);
@@ -506,7 +577,9 @@ export function Arena({ roomPin, onStatusChange }) {
   /* ---------- keyboard: 1-4 / A-D choose an answer ---------- */
   const status = gameState.status;
   const currentQuestion = gameState.questions?.[gameState.currentQuestionIndex];
-  const optionCount = currentQuestion?.options?.length || 0;
+  const qType = currentQuestion?.question_type || 'mcq';
+  // Keyboard shortcuts 1-4 / A-D only make sense for single-choice types.
+  const optionCount = qType === 'mcq' || qType === 'true_false' ? (currentQuestion?.options?.length || 0) : 0;
   const totalQuestions = gameState.questions?.length || 0;
   const isLastQuestion = totalQuestions > 0 && gameState.currentQuestionIndex >= totalQuestions - 1;
   const canAnswer = status === 'active' && !isHost && !hasAnswered && timeLeft > 0 && !isObscured && !exitOpen;
@@ -526,6 +599,20 @@ export function Arena({ roomPin, onStatusChange }) {
     return () => window.removeEventListener('keydown', onKey);
   }, [canAnswer, optionCount, submitAnswer]);
 
+  /* ---------- projector / QR / sound ---------- */
+  const soundRoom = !!gameState.sound;
+  const soundCtl = useArenaSound({ roomEnabled: soundRoom, status: gameState.status, timeLeft, feedback: answerFeedback, isHost });
+  const hostStats = useHostStats({ enabled: isHost && projector && gameState.status === 'active', roomPin, token: userToken, questionIndex: gameState.currentQuestionIndex, timeLeft });
+  const hostToggleSound = async () => {
+    soundCtl.unlock();
+    setHostError('');
+    try {
+      const res = await postJson('/api/game/host-action', { roomPin, token: userToken, actionType: 'set_sound', value: !soundRoom });
+      if (res.ok) setGameState((prev) => ({ ...prev, sound: !soundRoom }));
+      else setHostError('Could not change the sound setting.');
+    } catch (e) { setHostError('Could not change the sound setting.'); }
+  };
+
   /* ---------- screens ---------- */
   const statusState = connectionState === 'CONNECTED' ? '' : connectionState === 'CONNECTING' || connectionState === 'RECONNECTING' ? 'is-warn' : 'is-bad';
   const statusLabel = connectionState === 'CONNECTED' ? 'Connected' : connectionState === 'CONNECTING' ? 'Connecting' : connectionState === 'RECONNECTING' ? 'Reconnecting' : 'Offline';
@@ -534,6 +621,10 @@ export function Arena({ roomPin, onStatusChange }) {
     <div className="arena-bar">
       <Button variant="secondary" size="sm" icon={<ArrowLeft />} onClick={() => setExitOpen(true)}>Exit</Button>
       <span className="arena-pin">Live room PIN: <b>{roomPin}</b></span>
+      <span className="arena-bar-tools">
+        <SoundControls isHost={isHost} roomEnabled={soundRoom} onToggleRoom={hostToggleSound} busy={hostBusy} muted={soundCtl.muted} onToggleMute={soundCtl.toggleMute} />
+        {isHost && <Button size="sm" variant="secondary" icon={<Presentation />} onClick={() => setProjector(true)} id="projector-toggle-btn">Projector mode</Button>}
+      </span>
       <span className={`arena-status ${statusState}`} role="status"><i aria-hidden="true" /><span>{statusLabel}</span></span>
     </div>
   );
@@ -562,6 +653,13 @@ export function Arena({ roomPin, onStatusChange }) {
         {body}
       </div>
       {exitModal}
+      {isHost && projector && (
+        <ProjectorView
+          pin={roomPin} status={status} players={players} question={currentQuestion}
+          questionIndex={gameState.currentQuestionIndex} total={totalQuestions} timeLeft={timeLeft}
+          totalSeconds={QUESTION_SECONDS} stats={hostStats} leaderboard={leaderboard} onClose={() => setProjector(false)}
+        />
+      )}
     </div>
   );
 
@@ -577,6 +675,19 @@ export function Arena({ roomPin, onStatusChange }) {
           The realtime service settings (VITE_SUPABASE_URL and VITE_SUPABASE_PUBLISHABLE_KEY) are not configured for this site. Tell the site administrator.
         </Alert>
         {goDashboard}
+      </div>,
+    );
+  }
+
+  if (connectionState === 'IDENTITY') { // lobby-identity
+    const cu = authService.getCurrentUser();
+    return frame(
+      <div className="arena-center">
+        <LobbyIdentity
+          defaultName={defaultNickname({ fullName: cu?.name || cu?.full_name, email: username })}
+          initialAvatar={defaultAvatar(username)}
+          onSubmit={submitIdentity}
+        />
       </div>,
     );
   }
@@ -641,6 +752,7 @@ export function Arena({ roomPin, onStatusChange }) {
   /* Lobby */
   if (status === 'lobby' || status === 'connecting') {
     const names = Object.values(players);
+    const myProfile = profiles[playerId] || {}; // lobby-identity
     const playerCount = names.length;
     const myName = displayName(username);
     return frame(
@@ -652,22 +764,24 @@ export function Arena({ roomPin, onStatusChange }) {
             <h1>Waiting for host to launch</h1>
             <p>Share this PIN so players can join.</p>
             <div className="arena-pin-big" aria-label={`Room PIN ${roomPin}`}>{roomPin}</div>
+            <QrJoin pin={roomPin} />
           </>
         ) : (
           <>
             <h1>You&rsquo;re in</h1>
-            <div className="arena-chip"><Avatar name={username} size={32} /><span>{myName}</span></div>
+            <div className="arena-chip">{myProfile.avatar ? <AvatarBadge avatar={myProfile.avatar} size={32} /> : <Avatar name={username} size={32} />}<span>{myProfile.nickname || myName}</span></div>
             <p role="status">Waiting for host to launch. The game starts automatically.</p>
           </>
         )}
         <div className="arena-count" role="status"><Users size={20} aria-hidden="true" /> {playerCount} verified {playerCount === 1 ? 'player' : 'players'} in lobby</div>
         {playerCount > 0 && (
           <div className="arena-chips">
-            {names.map((p, i) => (
-              <span className="arena-chip" key={`${p}-${i}`}><Avatar name={p} size={28} /><span>{displayName(p)}</span></span>
+            {Object.entries(players).map(([pid, p]) => (
+              <span className="arena-chip" key={pid}>{profiles[pid]?.avatar ? <AvatarBadge avatar={profiles[pid].avatar} size={28} /> : <Avatar name={p} size={28} />}<span>{displayName(p)}</span></span>
             ))}
           </div>
         )}
+        {isHost && <TeamsPanel teamCount={teamCount} profiles={profiles} busy={hostBusy} onSetTeams={setTeamsAction} onMove={moveToTeam} />}
         {isHost && (
           <>
             {hostError && <Alert variant="error" className="arena-alert">{hostError}</Alert>}
@@ -691,6 +805,7 @@ export function Arena({ roomPin, onStatusChange }) {
     return frame(
       <div className="arena-center">
         {showConfetti && <Confetti />}
+        {practiceOpen && <PracticeMode sessionId={practiceSessionId} onClose={() => setPracticeOpen(false)} />}
         <Trophy size={40} aria-hidden="true" />
         <h1>Game over</h1>
         <p role="status">
@@ -701,6 +816,7 @@ export function Arena({ roomPin, onStatusChange }) {
         ) : (
           <>
             <Podium leaderboard={leaderboard} myId={playerId} myName={username} />
+            <TeamBoard teamBoard={teamBoard} />
             {rest.length > 0 && (
               <section className="arena-board arena-results" aria-label="Full results">
                 <h3>All players</h3>
@@ -710,6 +826,7 @@ export function Arena({ roomPin, onStatusChange }) {
                     return (
                       <li key={p.playerId || i} className={`board-row${me ? ' is-me' : ''}`}>
                         <span className="rank">{i + 4}</span>
+                        {p.avatar && <AvatarBadge avatar={p.avatar} size={24} />}
                         <span className="name" title={p.username}>{me ? 'You' : displayName(p.username)}</span>
                         <span className="pts">{p.score}</span>
                       </li>
@@ -725,6 +842,7 @@ export function Arena({ roomPin, onStatusChange }) {
         )}
         <div className="arena-actions">
           {goDashboard}
+          {!isHost && practiceSessionId && <Button variant="highlight" onClick={() => setPracticeOpen(true)}>Practice what you missed</Button>}
           {!isHost && <Button variant="secondary" onClick={() => navigate('/')}>Play again</Button>}
         </div>
       </div>,
@@ -735,9 +853,6 @@ export function Arena({ roomPin, onStatusChange }) {
   const total = gameState.questions?.length || 0;
   const qn = gameState.currentQuestionIndex + 1;
   const revealed = !!answerFeedback;
-  const correctIdx = answerFeedback
-    ? (answerFeedback.correctOption !== null ? answerFeedback.correctOption : (answerFeedback.isCorrect ? selectedOption : null))
-    : null;
   const timeUp = timeLeft === 0;
   const showSheet = !isHost && revealed;
   const rankDelta = rankStart !== null && myRank !== null ? rankStart - myRank : null;
@@ -748,7 +863,8 @@ export function Arena({ roomPin, onStatusChange }) {
   else if (hasAnswered && !revealed) { hint = 'Answer locked. Waiting for the result.'; hintLocked = true; }
   else if (hasAnswered) { hint = 'Answer locked.'; hintLocked = true; }
   else if (timeUp) hint = "Time's up.";
-  else hint = 'Tap an answer, or press 1-4 or A-D.';
+  else if (qType === 'mcq' || qType === 'true_false') hint = 'Tap an answer, or press 1-4 or A-D.';
+  else hint = QUESTION_TYPE_LABELS[qType] || 'Answer the question.';
 
   return frame(
     <>
@@ -776,34 +892,20 @@ export function Arena({ roomPin, onStatusChange }) {
 
           <div className="arena-question">
             {currentQuestion?.difficulty_tier && <div className="arena-tier">{currentQuestion.difficulty_tier}</div>}
+            {isHost && currentQuestion && <div className="arena-type">{QUESTION_TYPE_LABELS[qType] || qType}</div>}
             <h2>{currentQuestion?.question_text || 'Loading question'}</h2>
             {currentQuestion?.image_url && <img src={currentQuestion.image_url} alt="Question illustration" />}
           </div>
 
-          <div className="opts arena-options" role="group" aria-label="Answer options">
-            {currentQuestion?.options?.map((option, idx) => {
-              const isSelected = selectedOption === idx;
-              const isCorrect = revealed && correctIdx === idx;
-              const isWrong = revealed && isSelected && !answerFeedback.isCorrect;
-              const dimmed = revealed ? !isCorrect && !isWrong : (hasAnswered && !isSelected) || (timeUp && !isHost);
-              return (
-                <AnswerOption
-                  key={idx}
-                  letter={LETTERS[idx] || 'A'}
-                  data-option-index={idx}
-                  className="arena-option-btn"
-                  selected={isSelected && !revealed}
-                  correct={isCorrect}
-                  wrong={isWrong}
-                  dimmed={dimmed}
-                  disabled={hasAnswered || isHost || timeUp}
-                  onClick={() => submitAnswer(idx)}
-                >
-                  {option}
-                </AnswerOption>
-              );
-            })}
-          </div>
+          <AnswerInput
+            question={currentQuestion}
+            resetKey={gameState.currentQuestionIndex}
+            disabled={isHost || timeUp}
+            answered={hasAnswered}
+            feedback={answerFeedback}
+            submitted={selectedOption}
+            onSubmit={submitAnswer}
+          />
 
           <div className={`arena-hint${hintLocked ? ' is-locked' : ''}`} role="status" aria-live="polite">{hint}</div>
           {submitError && <Alert variant="error" className="arena-alert">{submitError}</Alert>}
@@ -828,6 +930,7 @@ export function Arena({ roomPin, onStatusChange }) {
         </div>
 
         <Leaderboard leaderboard={leaderboard} myId={playerId} myName={username} />
+        <TeamBoard teamBoard={teamBoard} />
       </div>
 
       {showSheet && (

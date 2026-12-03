@@ -6,6 +6,7 @@ export default {
   'shell.homeAria': 'LevelNLearn होम',
   'shell.mainNav': 'मुख्य',
   'shell.dashboard': 'डैशबोर्ड',
+  'shell.progress': 'प्रगति',
   'shell.admin': 'एडमिन कंसोल',
   'shell.signIn': 'साइन इन',
   'shell.register': 'रजिस्टर करें',

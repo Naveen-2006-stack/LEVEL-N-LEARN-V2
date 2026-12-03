@@ -58,6 +58,7 @@ test.describe('LevelNLearn Final Release-Candidate Journey', () => {
     await player1Page.fill('input[type="password"]', 'pass123');
     await player1Page.click('button:has-text("Sign In & Continue")');
     await player1Page.waitForURL('**/arena/*');
+    await player1Page.getByRole('button', { name: 'Join game' }).click(); // lobby-identity step
 
     await player2Page.goto(BASE_URL);
     await player2Page.locator('.pin-box').first().click();
@@ -68,6 +69,7 @@ test.describe('LevelNLearn Final Release-Candidate Journey', () => {
     await player2Page.fill('input[type="password"]', 'pass123');
     await player2Page.click('button:has-text("Sign In & Continue")');
     await player2Page.waitForURL('**/arena/*');
+    await player2Page.getByRole('button', { name: 'Join game' }).click(); // lobby-identity step
 
     await hostPage.waitForTimeout(1000);
     await expect(hostPage.locator('text=2 verified players in lobby')).toBeVisible();

@@ -2,7 +2,10 @@ import crypto from 'crypto';
 import { redis } from '../config/redis.js';
 import { supabase } from '../config/supabase.js';
 import { quizService, normalizeTimeLimit } from './quizService.js';
-import { signAuthToken, verifyAuthToken } from '../utils/cryptoUtils.js';
+import { signAuthToken, verifyAuthToken, hmacSeed } from '../utils/cryptoUtils.js';
+import { decodeQuestionRow, stripAnswerKey, orderingPermutation, mapShownToOriginal, isAnswerCorrect, isAnswerShapeValid, describeCorrectAnswer } from '../shared/questionTypes.js';
+import { reportService } from './reportService.js';
+import { lobbyIdentityService } from './lobbyIdentityService.js'; // lobby-identity
 
 // Resilient in-memory session registry for zero-downtime offline/test execution
 export const inMemorySessions = new Map();
@@ -267,7 +270,7 @@ export const gameEngineService = {
    * mapping for logged-in users) or freshly minted server-side, so a client
    * can never choose/guess/squat another player's identity.
    */
-  async joinPlayer(roomPin, { username, userId, rejoinPlayerId, rejoinToken }) {
+  async joinPlayer(roomPin, { username, userId, rejoinPlayerId, rejoinToken, nickname, avatar, probe }) {
     const metaKey = `room:${roomPin}:meta`;
     const exists = await redis.exists(metaKey);
     if (!exists) {
@@ -276,6 +279,11 @@ export const gameEngineService = {
 
     const meta = await redis.hgetall(metaKey);
     const isHost = userId === meta.host_id;
+
+    // lobby-identity: validate the optional nickname/avatar up front (400 on bad input);
+    // a probe (no registration) lets the client decide whether to show the identity step.
+    const identityInput = lobbyIdentityService.validateInput({ nickname, avatar });
+    if (probe && !isHost) return { probe: true, isHost: false, roomPin, gameState: { status: meta.status || 'lobby' } };
 
     const playersKey = `room:${roomPin}:players`;
     const accountPlayersKey = `room:${roomPin}:account_players`;
@@ -329,22 +337,33 @@ export const gameEngineService = {
       }
 
       playerToken = signPlayerToken(roomPin, playerId);
+
+      // lobby-identity: store nickname/avatar/team (kept on rejoin unless a new one is sent)
+      await lobbyIdentityService.upsertProfile(roomPin, playerId, { ...identityInput, identity: username });
     }
 
-    const activePlayers = await redis.hgetall(playersKey);
+    // lobby-identity: public names only (never raw emails) + profiles/teams for the lobby UI
+    const lobby = await lobbyIdentityService.snapshot(roomPin);
+    const activePlayers = lobby.players;
 
     // Fetch cached questions (stripped of correct_option for clients)
     let questions = [];
     try {
       const qStr = await redis.get(`room:${roomPin}:questions`);
       if (qStr) {
-        questions = JSON.parse(qStr).map(q => ({
-          id: q.id,
-          question_text: q.question_text,
-          options: q.options,
-          difficulty_tier: q.difficulty_tier,
-          image_url: q.image_url || null,
-          time_limit_seconds: normalizeTimeLimit(q.time_limit_seconds),
+        // stripAnswerKey removes correct_option / correct_options / accepted_answers; ordering options are
+        // served already shuffled with a server-secret permutation.
+        questions = await Promise.all(JSON.parse(qStr).map(async (q, qi) => {
+          const d = stripAnswerKey(decodeQuestionRow(q), { seed: await this._orderingSeed(roomPin, qi) });
+          return {
+            id: d.id,
+            question_text: d.question_text,
+            options: d.options,
+            difficulty_tier: d.difficulty_tier,
+            image_url: d.image_url || null,
+            question_type: d.question_type,
+            time_limit_seconds: normalizeTimeLimit(q.time_limit_seconds),
+          };
         }));
       }
     } catch (e) {}
@@ -353,16 +372,20 @@ export const gameEngineService = {
       roomPin,
       playerId,
       playerToken,
-      username,
+      username: playerId ? (lobby.profiles[playerId]?.nickname || username) : username,
       players: activePlayers,
+      profiles: lobby.profiles, // lobby-identity
+      teamCount: lobby.teamCount, // lobby-identity
       gameState: {
         status: meta.status || 'lobby',
         currentQuestionIndex: parseInt(meta.current_question || '0', 10),
         hostId: meta.host_id,
+        sessionId: meta.session_id || null,
         questions,
         // Server-computed time left on the live question, so a player who
         // (re)joins mid-round sees the real countdown, not a fresh one.
         remainingMs: await this._remainingMs(roomPin, meta),
+        sound: meta.sound === '1',
       }
     };
   },
@@ -374,6 +397,41 @@ export const gameEngineService = {
     const idx = parseInt(meta.current_question || '0', 10);
     const windowMs = await this._questionWindowMs(roomPin, idx);
     return Math.max(0, windowMs - (Date.now() - startedAt));
+  },
+
+  /**
+   * Host-only: toggle "Sound for everyone" (room setting, stored in meta so late joiners get it).
+   */
+  async setRoomSound(roomPin, hostId, enabled) {
+    const metaKey = `room:${roomPin}:meta`;
+    const meta = await redis.hgetall(metaKey);
+    if (!meta || meta.host_id !== hostId) {
+      throw new Error('Unauthorized or invalid room');
+    }
+    await redis.hset(metaKey, 'sound', enabled ? '1' : '0');
+    return { sound: !!enabled };
+  },
+
+  /**
+   * Host-only live stats for the current question: AGGREGATE per-option counts only
+   * (never who picked what). Counts are bumped in processAnswerSubmission.
+   */
+  async getHostStats(roomPin, hostId) {
+    const meta = await redis.hgetall(`room:${roomPin}:meta`);
+    if (!meta || meta.host_id !== hostId) {
+      throw new Error('Unauthorized or invalid room');
+    }
+    const questionIndex = parseInt(meta.current_question || '0', 10);
+    const raw = await redis.hgetall(`room:${roomPin}:optcounts:${questionIndex}`) || {};
+    let optionCount = 0;
+    try {
+      const qStr = await redis.get(`room:${roomPin}:questions`);
+      if (qStr) optionCount = (JSON.parse(qStr)[questionIndex]?.options || []).length;
+    } catch { /* unknown */ }
+    if (!optionCount) optionCount = Math.max(0, ...Object.keys(raw).map((k) => parseInt(k, 10) + 1));
+    const counts = Array.from({ length: optionCount },(_, i) => parseInt(raw[i] || '0', 10));
+    const totalPlayers = await redis.hlen(`room:${roomPin}:players`);
+    return { questionIndex, counts, answered: counts.reduce((a, b) => a + b, 0), totalPlayers };
   },
 
   /**
@@ -442,7 +500,7 @@ export const gameEngineService = {
     });
 
     // Clear the answers set for the next question to allow new submissions
-    await redis.del(`room:${roomPin}:answered:${currentIndex}`);
+    await redis.del(`room:${roomPin}:answered:${currentIndex}`, `room:${roomPin}:optcounts:${currentIndex}`);
 
     const timeLimitSeconds = (await this._questionWindowMs(roomPin, currentIndex)) / 1000;
     return { status: 'active', currentQuestionIndex: currentIndex, timeLimitSeconds };
@@ -497,7 +555,31 @@ export const gameEngineService = {
     } catch { return null; }
   },
 
-  async processAnswerSubmission(roomPin, { playerToken, questionIndex, selectedOption, responseTimeMs }) {
+  /** Server-secret seed for this room's ordering shuffle of question `qIndex` (salted per room so a reused PIN reshuffles). */
+  async _orderingSeed(roomPin, qIndex) {
+    // hsetnx keeps concurrent callers on one salt.
+    await redis.hsetnx(`room:${roomPin}:meta`, 'perm_salt', crypto.randomBytes(12).toString('hex'));
+    const salt = await redis.hget(`room:${roomPin}:meta`, 'perm_salt');
+    return hmacSeed('ordering', roomPin, salt, qIndex);
+  },
+
+  /** Full reveal payload for a question (call only after the player has answered). */
+  async _getReveal(roomPin, qIndex) {
+    try {
+      const qStr = await redis.get(`room:${roomPin}:questions`);
+      const raw = qStr ? JSON.parse(qStr)[qIndex] : null;
+      if (!raw) return { correctOption: null, correctOptions: null, correctAnswerText: null };
+      const q = decodeQuestionRow(raw);
+      const isIndexType = q.question_type !== 'type_answer' && q.question_type !== 'ordering';
+      return {
+        correctOption: Number(q.correct_option),
+        correctOptions: isIndexType && Array.isArray(q.correct_options) ? q.correct_options : null,
+        correctAnswerText: describeCorrectAnswer(q),
+      };
+    } catch { return { correctOption: null, correctOptions: null, correctAnswerText: null }; }
+  },
+
+  async processAnswerSubmission(roomPin, { playerToken, questionIndex, selectedOption, answer, responseTimeMs }) {
     // 0. Identity comes ONLY from the signed player join token -- never from
     // a client-supplied playerId. This is what makes impersonation via a
     // known/guessed playerId (e.g. from the shared leaderboard) impossible:
@@ -564,26 +646,48 @@ export const gameEngineService = {
         ignored: true,
         duplicate: true,
         correctOption: await this._getCorrectOption(roomPin, qIndex),
+        ...(await this._getReveal(roomPin, qIndex)),
       };
     }
 
     // 2. Server-side validation of correct answer
     let isCorrect = false;
     let actualCorrectOption = null;
+    let revealCorrectOptions = null;
+    let correctAnswerText = null;
+    let loggedAnswer = null; // original-index answer, only if well-formed (for reports)
     try {
       const qStr = await redis.get(`room:${roomPin}:questions`);
       if (qStr) {
         const questions = JSON.parse(qStr);
-        const q = questions[parseInt(questionIndex, 10)];
-        if (q) {
+        const raw = questions[parseInt(questionIndex, 10)];
+        if (raw) {
+          const q = decodeQuestionRow(raw);
           actualCorrectOption = Number(q.correct_option);
-          // selectedOption -1 / null / undefined means "no answer" (timeout): always wrong.
-          const hasAnswer = selectedOption !== null && selectedOption !== undefined && Number(selectedOption) >= 0;
-          isCorrect = hasAnswer && Number(selectedOption) === actualCorrectOption;
+          revealCorrectOptions = q.question_type !== 'type_answer' && q.question_type !== 'ordering' && Array.isArray(q.correct_options) ? q.correct_options : null;
+          correctAnswerText = describeCorrectAnswer(q);
+          // `answer` (any shape) wins; legacy clients send selectedOption. -1 / null means "no answer" (timeout).
+          let submitted = answer !== undefined ? answer : selectedOption;
+          if (q.question_type === 'ordering' && Array.isArray(submitted)) {
+            // Players answer with indexes into the shuffled options they were shown.
+            const perm = orderingPermutation(await this._orderingSeed(roomPin, qIndex), q.options.length);
+            submitted = mapShownToOriginal(perm, submitted) ?? [-1];
+          }
+          const hasAnswer = submitted !== null && submitted !== undefined && submitted !== -1 && submitted !== '';
+          const shapeOk = hasAnswer && isAnswerShapeValid(q, submitted);
+          if (shapeOk) loggedAnswer = submitted;
+          isCorrect = shapeOk && isAnswerCorrect(q, submitted);
         }
       }
     } catch (e) {
       console.warn(`[Game Engine] Failed to validate answer server-side:`, e.message);
+    }
+
+    // Aggregate per-option count for the host's projector view (no player identity stored).
+    const rawChoice = answer !== undefined ? answer : selectedOption;
+    const choice = Array.isArray(rawChoice) ? (rawChoice.length === 1 ? rawChoice[0] : null) : rawChoice;
+    if (typeof choice !== 'string' && choice !== null && choice !== undefined && Number.isInteger(Number(choice)) && Number(choice) >= 0 && Number(choice) < 10) {
+      try { await redis.hincrby(`room:${roomPin}:optcounts:${qIndex}`, String(Number(choice)), 1); } catch { /* best effort */ }
     }
 
     // Server-clamped response time: never trust the client's raw value, which can
@@ -636,6 +740,10 @@ export const gameEngineService = {
       await redis.hset(streaksKey, playerId, 0);
     }
 
+    // [reports] log this scored answer for session reports / practice review (never throws)
+    await reportService.recordAnswer(roomPin, { playerId, questionIndex: qIndex, answer: loggedAnswer, isCorrect, responseTimeMs: safeResponseTimeMs, points: pointsAwarded });
+    // [/reports]
+
     // Record response time and timestamp for deterministic leaderboard tie-breaking (E5)
     await redis.hincrby(`room:${roomPin}:response_times`, playerId, safeResponseTimeMs);
     await redis.hset(`room:${roomPin}:last_answer_at`, playerId, Date.now());
@@ -645,6 +753,8 @@ export const gameEngineService = {
       isCorrect,
       selectedOption,
       correctOption: actualCorrectOption,
+      correctOptions: revealCorrectOptions,
+      correctAnswerText,
       pointsAwarded,
       newTotalScore: currentScore,
       currentStreak,
@@ -657,7 +767,7 @@ export const gameEngineService = {
   /**
    * Fetches real-time cached leaderboard from Redis (including Anti-Cheat stats).
    */
-  async getLeaderboard(roomPin) {
+  async getLeaderboard(roomPin, { internal = false } = {}) {
     const scoresHash = await redis.hgetall(`room:${roomPin}:scores`);
     const playersHash = await redis.hgetall(`room:${roomPin}:players`);
     const apHash = await redis.hgetall(`room:${roomPin}:action_points`);
@@ -703,7 +813,25 @@ export const gameEngineService = {
       // Deterministic final fallback: alphabetical by username / playerId
       return (a.username || a.playerId).localeCompare(b.username || b.playerId);
     });
-    return leaderboard;
+    // lobby-identity: attach nickname/avatar/team. Public rows show the nickname as
+    // `username` (never the raw email); `internal` keeps the identity for DB flushes.
+    const { rows } = await lobbyIdentityService.decorate(roomPin, leaderboard);
+    return internal ? rows : rows.map((r) => ({ ...r, username: r.nickname }));
+  },
+
+  /** lobby-identity: may this caller read the room's leaderboard? (room player token or room host token) */
+  async canViewRoom(roomPin, { playerToken, hostToken }) {
+    if (playerToken && verifyPlayerToken(playerToken, roomPin)) return true;
+    const decoded = hostToken ? verifyAuthToken(hostToken) : null;
+    if (!decoded?.userId) return false;
+    const meta = await redis.hgetall(`room:${roomPin}:meta`);
+    return Boolean(meta && meta.host_id === decoded.userId);
+  },
+
+  /** lobby-identity: team leaderboard (average score per team) for a leaderboard array. */
+  async getTeamBoard(roomPin, leaderboard) {
+    const count = await lobbyIdentityService.getTeamCount(roomPin);
+    return count ? lobbyIdentityService.teamBoard(leaderboard, count) : [];
   },
 
   /**
@@ -723,7 +851,9 @@ export const gameEngineService = {
     }
 
     const sessionId = meta.session_id;
-    const leaderboard = await this.getLeaderboard(roomPin);
+    const leaderboard = await this.getLeaderboard(roomPin, { internal: true });
+    const teamBoard = await this.getTeamBoard(roomPin, leaderboard); // lobby-identity
+    const reportCtx = await reportService.collectForTeardown(roomPin); // [reports]
 
     // 1. Update Game Session Status in Supabase
     await supabase
@@ -748,17 +878,26 @@ export const gameEngineService = {
           final_score: p.score,
           action_points_earned: p.actionPoints,
           violation_logs: p.violationLogs || [],
+          correct_count: reportCtx.correctByPlayer[p.playerId] || 0, // [reports]
+          nickname: p.nickname, avatar: p.avatar, team: p.team, // lobby-identity (needs migration)
         });
+        reportCtx.userIds[p.playerId] = userProfile.id; // [reports]
       }
 
-      const { error: bulkErr } = await supabase
-        .from('session_results')
-        .upsert(resultsPayload, { onConflict: 'session_id, player_id' });
+      let { error: bulkErr } = await reportService.upsertResults(resultsPayload); // [reports] retries without correct_count if unmigrated
+
+      // lobby-identity: migration pending (undefined column) -> retry without the new columns
+      if (bulkErr && ['42703', 'PGRST204'].includes(bulkErr.code)) {
+        const legacy = resultsPayload.map(({ nickname, avatar, team, ...rest }) => rest);
+        ({ error: bulkErr } = await supabase.from('session_results').upsert(legacy, { onConflict: 'session_id, player_id' }));
+      }
 
       if (bulkErr) {
         console.error(`[Game Engine] Bulk teardown insert error: ${bulkErr.message}`);
       }
     }
+
+    await reportService.flush(roomPin, reportCtx, { sessionId, meta, leaderboard }); // [reports]
 
     // 3. Clean up Redis Keys
     const keysToDelete = [
@@ -776,7 +915,7 @@ export const gameEngineService = {
     
     // Clean up all question-answer sets (assuming max 50 questions as an arbitrary limit for cleanup)
     for (let i = 0; i < 50; i++) {
-      keysToDelete.push(`room:${roomPin}:answered:${i}`);
+      keysToDelete.push(`room:${roomPin}:answered:${i}`, `room:${roomPin}:optcounts:${i}`);
     }
 
     for (const p of leaderboard) {
@@ -784,6 +923,7 @@ export const gameEngineService = {
     }
 
     await redis.del(...keysToDelete);
+    await lobbyIdentityService.clear(roomPin); // lobby-identity
 
     // Keep the in-memory session registry (used as the last-resort PIN lookup
     // fallback for mock/demo quizzes that never get a real DB row) in sync with
@@ -799,7 +939,8 @@ export const gameEngineService = {
     return {
       sessionId,
       roomPin,
-      finalLeaderboard: leaderboard,
+      finalLeaderboard: leaderboard.map((r) => ({ ...r, username: r.nickname })), // lobby-identity: no raw emails
+      teamBoard,
     };
   }
 };

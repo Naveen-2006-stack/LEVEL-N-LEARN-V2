@@ -66,6 +66,7 @@ test.describe('LevelNLearn Multiplayer Real-Time Engine & Live Arena', () => {
     
     // Wait for Arena route for Player 1
     await player1Page.waitForURL('**/arena/*');
+    await player1Page.getByRole('button', { name: 'Join game' }).click(); // lobby-identity step
 
     // Verify player 1 sees Lobby but NO host controls
     await expect(player1Page.locator('text=Waiting for Host to Launch')).toBeVisible();
@@ -83,6 +84,7 @@ test.describe('LevelNLearn Multiplayer Real-Time Engine & Live Arena', () => {
     await player2Page.click('button:has-text("Sign In & Continue")');
     
     await player2Page.waitForURL('**/arena/*');
+    await player2Page.getByRole('button', { name: 'Join game' }).click(); // lobby-identity step
 
     // Allow WebSocket synchronization
     await hostPage.waitForTimeout(1000);
