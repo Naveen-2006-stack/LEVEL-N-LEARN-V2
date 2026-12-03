@@ -103,6 +103,13 @@ export const schemas = {
       roomPin: z.unknown().optional(),
       actionType: optStr(40),
       token: optStr(2048),
+      value: z.boolean().optional(),
+    }),
+  },
+  hostStats: {
+    body: z.object({
+      roomPin: z.unknown().optional(),
+      token: optStr(2048),
     }),
   },
   violation: {

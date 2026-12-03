@@ -12,6 +12,14 @@ import {
 } from './common/UIComponents.jsx';
 import '../styles/globals.css';
 import '../styles/pages/arena.css';
+// --- projector / QR / sound (feature) ---
+import { Presentation } from 'lucide-react';
+import QrJoin from './arena/QrJoin.jsx';
+import ProjectorView from './arena/ProjectorView.jsx';
+import SoundControls from './arena/SoundControls.jsx';
+import { useArenaSound } from '../hooks/useArenaSound.js';
+import { useHostStats } from '../hooks/useHostStats.js';
+// --- end projector / QR / sound ---
 
 // Fallback round length when a question carries no time_limit_seconds
 // (matches the server default in quizService.normalizeTimeLimit).
@@ -132,6 +140,7 @@ export function Arena({ roomPin, onStatusChange }) {
   const [rankStart, setRankStart] = useState(null);
   const [exitOpen, setExitOpen] = useState(false);
   const [hostBusy, setHostBusy] = useState(false);
+  const [projector, setProjector] = useState(false); // projector / QR / sound
 
   // Mutable mirrors so timers/handlers never read stale state.
   const channelRef = useRef(null);
@@ -292,6 +301,9 @@ export function Arena({ roomPin, onStatusChange }) {
         resetQuestionState();
         setRankStart(null);
         startTimer(data.currentQuestionIndex, data.timeLimitSeconds);
+        break;
+      case 'room_settings':
+        setGameState((prev) => ({ ...prev, sound: !!data.sound }));
         break;
       case 'answer_result':
         // Room-wide broadcast: ignore other players' results. The player's own
@@ -526,6 +538,20 @@ export function Arena({ roomPin, onStatusChange }) {
     return () => window.removeEventListener('keydown', onKey);
   }, [canAnswer, optionCount, submitAnswer]);
 
+  /* ---------- projector / QR / sound ---------- */
+  const soundRoom = !!gameState.sound;
+  const soundCtl = useArenaSound({ roomEnabled: soundRoom, status: gameState.status, timeLeft, feedback: answerFeedback, isHost });
+  const hostStats = useHostStats({ enabled: isHost && projector && gameState.status === 'active', roomPin, token: userToken, questionIndex: gameState.currentQuestionIndex, timeLeft });
+  const hostToggleSound = async () => {
+    soundCtl.unlock();
+    setHostError('');
+    try {
+      const res = await postJson('/api/game/host-action', { roomPin, token: userToken, actionType: 'set_sound', value: !soundRoom });
+      if (res.ok) setGameState((prev) => ({ ...prev, sound: !soundRoom }));
+      else setHostError('Could not change the sound setting.');
+    } catch (e) { setHostError('Could not change the sound setting.'); }
+  };
+
   /* ---------- screens ---------- */
   const statusState = connectionState === 'CONNECTED' ? '' : connectionState === 'CONNECTING' || connectionState === 'RECONNECTING' ? 'is-warn' : 'is-bad';
   const statusLabel = connectionState === 'CONNECTED' ? 'Connected' : connectionState === 'CONNECTING' ? 'Connecting' : connectionState === 'RECONNECTING' ? 'Reconnecting' : 'Offline';
@@ -534,6 +560,10 @@ export function Arena({ roomPin, onStatusChange }) {
     <div className="arena-bar">
       <Button variant="secondary" size="sm" icon={<ArrowLeft />} onClick={() => setExitOpen(true)}>Exit</Button>
       <span className="arena-pin">Live room PIN: <b>{roomPin}</b></span>
+      <span className="arena-bar-tools">
+        <SoundControls isHost={isHost} roomEnabled={soundRoom} onToggleRoom={hostToggleSound} busy={hostBusy} muted={soundCtl.muted} onToggleMute={soundCtl.toggleMute} />
+        {isHost && <Button size="sm" variant="secondary" icon={<Presentation />} onClick={() => setProjector(true)} id="projector-toggle-btn">Projector mode</Button>}
+      </span>
       <span className={`arena-status ${statusState}`} role="status"><i aria-hidden="true" /><span>{statusLabel}</span></span>
     </div>
   );
@@ -562,6 +592,13 @@ export function Arena({ roomPin, onStatusChange }) {
         {body}
       </div>
       {exitModal}
+      {isHost && projector && (
+        <ProjectorView
+          pin={roomPin} status={status} players={players} question={currentQuestion}
+          questionIndex={gameState.currentQuestionIndex} total={totalQuestions} timeLeft={timeLeft}
+          totalSeconds={QUESTION_SECONDS} stats={hostStats} leaderboard={leaderboard} onClose={() => setProjector(false)}
+        />
+      )}
     </div>
   );
 
@@ -652,6 +689,7 @@ export function Arena({ roomPin, onStatusChange }) {
             <h1>Waiting for host to launch</h1>
             <p>Share this PIN so players can join.</p>
             <div className="arena-pin-big" aria-label={`Room PIN ${roomPin}`}>{roomPin}</div>
+            <QrJoin pin={roomPin} />
           </>
         ) : (
           <>

@@ -8,6 +8,7 @@ import ResetPasswordPage from './components/ResetPasswordPage.jsx';
 import AppShell from './components/common/AppShell.jsx';
 import ProgressPage from './components/progress/ProgressPage.jsx';
 import CourseLeaderboard from './components/progress/CourseLeaderboard.jsx';
+import JoinByLink from './components/arena/JoinByLink.jsx';
 import authService from './services/authService.js';
 import './styles/globals.css';
 
@@ -86,6 +87,8 @@ export function App() {
         <Route path="/progress" element={<RequireAuth><ProgressPage /></RequireAuth>} />
         <Route path="/progress/course" element={<RequireAuth><CourseLeaderboard /></RequireAuth>} />
         <Route path="/progress/course/:course" element={<RequireAuth><CourseLeaderboard /></RequireAuth>} />
+        {/* QR / share link: /join/:pin -> sign in if needed, then the arena */}
+        <Route path="/join/:pin" element={<JoinByLink />} />
 
         {/* Protected Arena Route */}
         <Route
