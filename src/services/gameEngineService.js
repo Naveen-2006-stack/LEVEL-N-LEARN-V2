@@ -353,8 +353,9 @@ export const gameEngineService = {
       if (qStr) {
         // stripAnswerKey removes correct_option / correct_options / accepted_answers; ordering options are
         // served already shuffled with a server-secret permutation.
+        const salt = await this._permSalt(roomPin);
         questions = await Promise.all(JSON.parse(qStr).map(async (q, qi) => {
-          const d = stripAnswerKey(decodeQuestionRow(q), { seed: await this._orderingSeed(roomPin, qi) });
+          const d = stripAnswerKey(decodeQuestionRow(q), { seed: await this._orderingSeed(roomPin, qi, salt) });
           return {
             id: d.id,
             question_text: d.question_text,
@@ -431,7 +432,9 @@ export const gameEngineService = {
     if (!optionCount) optionCount = Math.max(0, ...Object.keys(raw).map((k) => parseInt(k, 10) + 1));
     const counts = Array.from({ length: optionCount },(_, i) => parseInt(raw[i] || '0', 10));
     const totalPlayers = await redis.hlen(`room:${roomPin}:players`);
-    return { questionIndex, counts, answered: counts.reduce((a, b) => a + b, 0), totalPlayers };
+    let answered = counts.reduce((a, b) => a + b, 0);
+    try { answered = Math.max(answered, Number(await redis.scard(`room:${roomPin}:answered:${questionIndex}`)) || 0); } catch { /* keep option total */ }
+    return { questionIndex, counts, answered, totalPlayers };
   },
 
   /**
@@ -556,11 +559,17 @@ export const gameEngineService = {
   },
 
   /** Server-secret seed for this room's ordering shuffle of question `qIndex` (salted per room so a reused PIN reshuffles). */
-  async _orderingSeed(roomPin, qIndex) {
+  async _orderingSeed(roomPin, qIndex, knownSalt) {
+    return hmacSeed('ordering', roomPin, knownSalt || await this._permSalt(roomPin), qIndex);
+  },
+
+  async _permSalt(roomPin) {
+    const metaKey = `room:${roomPin}:meta`;
+    const existing = await redis.hget(metaKey, 'perm_salt');
+    if (existing) return existing;
     // hsetnx keeps concurrent callers on one salt.
-    await redis.hsetnx(`room:${roomPin}:meta`, 'perm_salt', crypto.randomBytes(12).toString('hex'));
-    const salt = await redis.hget(`room:${roomPin}:meta`, 'perm_salt');
-    return hmacSeed('ordering', roomPin, salt, qIndex);
+    await redis.hsetnx(metaKey, 'perm_salt', crypto.randomBytes(12).toString('hex'));
+    return redis.hget(metaKey, 'perm_salt');
   },
 
   /** Full reveal payload for a question (call only after the player has answered). */
@@ -602,10 +611,9 @@ export const gameEngineService = {
       throw new Error('Unauthorized: player has not joined this room');
     }
 
-    // Finished rooms never accept answers. (Lobby submissions are still tolerated:
-    // tests/security.spec.js submits before start; the question-index and time
-    // checks below bound what they can do.)
-    if (meta.status === 'completed' || meta.status === 'ended') {
+    // Only a live round accepts answers: lobby submissions would otherwise reveal
+    // question 1's answer before the game starts.
+    if (meta.status !== 'active') {
       throw new Error('Answer rejected: game is not active');
     }
 
@@ -867,10 +875,19 @@ export const gameEngineService = {
     // 2. Prepare Bulk Session Results for Supabase (including violation_logs)
     if (leaderboard.length > 0) {
       const resultsPayload = [];
+      // Signed-in players are bound to their verified account (userId -> playerId map set at join),
+      // so a client-chosen username can never redirect results/XP to another account.
+      const verifiedUserByPlayer = {};
+      try {
+        const acct = await redis.hgetall(`room:${roomPin}:account_players`);
+        for (const [uid, pid] of Object.entries(acct || {})) verifiedUserByPlayer[pid] = uid;
+      } catch { /* fall back to ensureUser */ }
 
       for (const p of leaderboard) {
         // Ensure lightweight user profile exists for player
-        const userProfile = await quizService.ensureUser(p.username);
+        const userProfile = verifiedUserByPlayer[p.playerId]
+          ? { id: verifiedUserByPlayer[p.playerId] }
+          : await quizService.ensureUser(p.username);
 
         resultsPayload.push({
           session_id: sessionId,
@@ -911,6 +928,7 @@ export const gameEngineService = {
       `room:${roomPin}:violations`, // Clean up anti-cheat violations list
       `room:${roomPin}:response_times`, // Clean up response times
       `room:${roomPin}:last_answer_at`, // Clean up last answer timestamps
+      `room:${roomPin}:account_players`,
     ];
     
     // Clean up all question-answer sets (assuming max 50 questions as an arbitrary limit for cleanup)

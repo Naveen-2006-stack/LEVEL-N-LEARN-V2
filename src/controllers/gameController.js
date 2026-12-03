@@ -176,7 +176,7 @@ export const gameController = {
 
   violationDetected: async (request, reply) => {
     try {
-      const { roomPin, playerToken, breachType, timestamp, username } = request.body || {};
+      const { roomPin, playerToken, breachType, timestamp } = request.body || {};
 
       if (!playerToken || !breachType) {
         return reply.code(400).send({ error: 'Missing playerToken or breachType' });
@@ -189,14 +189,20 @@ export const gameController = {
         timestamp: timestamp || Date.now(),
       });
 
-      // 2. Emit host_violation_alert to Room Host & all clients
+      // 2. Emit host_violation_alert to Room Host & all clients.
+      // Label comes from the server-side lobby profile, never the client body (which held the email).
+      let label = 'A player';
+      try {
+        const profiles = await lobbyIdentityService.getPublicProfiles(roomPin);
+        label = profiles[result.playerId]?.nickname || label;
+      } catch { /* keep generic label */ }
       await broadcastToRoom(roomPin, 'host_violation_alert', {
         playerId: result.playerId,
-        username: username || result.playerId,
+        username: label,
         breachType: result.breachType,
         timestamp: result.timestamp,
         totalViolations: result.totalViolations,
-        alertMessage: `🚨 ANTI-CHEAT ALERT: Player ${username || result.playerId} triggered ${result.breachType} breach!`,
+        alertMessage: `🚨 ANTI-CHEAT ALERT: ${label} triggered ${result.breachType} breach!`,
       });
 
       // 3. Broadcast updated leaderboard with red warning badges

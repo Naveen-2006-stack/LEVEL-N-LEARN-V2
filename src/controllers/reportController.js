@@ -1,5 +1,16 @@
 import { verifyAuthToken } from '../utils/cryptoUtils.js';
 import { reportService } from '../services/reportService.js';
+import { canAccessQuiz } from '../services/quizAccess.js';
+
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/** Anyone may host a library quiz, but only people with access to the quiz itself see its answer key in reports. */
+async function maySeeKey(me, quizId) {
+  if (!quizId || !UUID_RE.test(String(quizId))) return true; // demo / AI / fallback quizzes
+  try {
+    return (await canAccessQuiz(me.userId, quizId, 'view', { isAdmin: me.role === 'super_admin' })).allowed;
+  } catch { return false; }
+}
 
 function identity(request) {
   const header = request.headers?.authorization;
@@ -33,6 +44,12 @@ export const reportController = {
         return reply.code(403).send({ success: false, error: 'Only the host of this session can view its report', code: 'FORBIDDEN' });
       }
       const report = await reportService.buildReport(loaded);
+      if (!(await maySeeKey(me, loaded.session.quiz_id))) {
+        const strip = (q) => ({ ...q, correctAnswer: null });
+        report.questions = (report.questions || []).map(strip);
+        report.mostMissed = (report.mostMissed || []).map(strip);
+        report.answerKeyHidden = true;
+      }
       const body = { success: true, data: report };
       if (!report.answersAvailable) body.code = 'MIGRATION_PENDING';
       return reply.send(body);

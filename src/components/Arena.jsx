@@ -657,7 +657,7 @@ export function Arena({ roomPin, onStatusChange }) {
         <ProjectorView
           pin={roomPin} status={status} players={players} question={currentQuestion}
           questionIndex={gameState.currentQuestionIndex} total={totalQuestions} timeLeft={timeLeft}
-          totalSeconds={QUESTION_SECONDS} stats={hostStats} leaderboard={leaderboard} onClose={() => setProjector(false)}
+          totalSeconds={questionSeconds} stats={hostStats} leaderboard={leaderboard} onClose={() => setProjector(false)}
         />
       )}
     </div>

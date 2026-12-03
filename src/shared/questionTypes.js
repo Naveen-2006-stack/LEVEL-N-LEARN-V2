@@ -63,15 +63,31 @@ export function decodeQuestionRow(row) {
     correct_options: Array.isArray(env.correct_options) ? env.correct_options.map(Number) : (Array.isArray(row?.correct_options) ? row.correct_options.map(Number) : null),
     accepted_answers: Array.isArray(env.accepted_answers) ? env.accepted_answers.map(String) : (Array.isArray(row?.accepted_answers) ? row.accepted_answers.map(String) : null),
     tags: cleanTags(env.tags || row?.tags),
+    position: Number.isInteger(env.pos) ? env.pos : null,
   };
 }
 
+/** Stable sort of decoded questions by authored position (rows without one keep their order, after positioned ones). */
+export function sortByPosition(list) {
+  return (list || [])
+    .map((q, i) => ({ q, i }))
+    .sort((a, b) => {
+      const pa = Number.isInteger(a.q?.position) ? a.q.position : 1e9 + a.i;
+      const pb = Number.isInteger(b.q?.position) ? b.q.position : 1e9 + b.i;
+      return pa - pb;
+    })
+    .map(({ q }) => q);
+}
+
 /** Build the value to write into questions.options. Plain array when there is nothing extra (keeps old readers working). */
-export function encodeOptionsEnvelope(q) {
+export function encodeOptionsEnvelope(q, position) {
   const type = q.question_type || 'mcq';
-  const hasExtras = q.image_url || type !== 'mcq' || (q.tags && q.tags.length);
+  const hasPos = Number.isInteger(position);
+  const hasExtras = hasPos || q.image_url || type !== 'mcq' || (q.tags && q.tags.length);
   if (!hasExtras) return q.options;
   const env = { choices: q.options };
+  // Authored order: rows inserted in one statement share created_at, so order lives here.
+  if (hasPos) env.pos = position;
   if (q.image_url) env.image_url = q.image_url;
   if (type !== 'mcq') env.type = type;
   if (q.correct_options) env.correct_options = q.correct_options;

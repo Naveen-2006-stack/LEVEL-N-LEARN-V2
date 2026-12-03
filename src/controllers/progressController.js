@@ -45,6 +45,15 @@ export const progressController = {
     if (!course || course.length > 100) return reply.code(400).send({ success: false, error: 'Invalid course', code: 'BAD_REQUEST' });
     const range = resolveSemester(request, reply);
     if (!range) return reply;
+    // Only people who played or host in this course may see its leaderboard.
+    if (me.role !== 'super_admin') {
+      const mine = await progressService.listCourses(me.userId);
+      if (mine.migrationPending) return reply.code(503).send(MIGRATION_PENDING);
+      const want = course.toLowerCase();
+      if (!(mine.courses || []).some((c) => String(c).toLowerCase() === want)) {
+        return reply.code(403).send({ success: false, error: 'You can only see leaderboards for courses you play or host', code: 'FORBIDDEN' });
+      }
+    }
     const out = await progressService.courseLeaderboard(course, range, me.userId);
     if (out.migrationPending) return reply.code(503).send(MIGRATION_PENDING);
     return reply.send({ success: true, course, semester: { key: range.key, label: range.label }, ...out });

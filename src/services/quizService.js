@@ -4,7 +4,7 @@ import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { hashPassword } from '../utils/cryptoUtils.js';
-import { normalizeQuestion, decodeQuestionRow, encodeOptionsEnvelope } from '../shared/questionTypes.js';
+import { normalizeQuestion, decodeQuestionRow, encodeOptionsEnvelope, sortByPosition } from '../shared/questionTypes.js';
 
 // Postgres / PostgREST codes for "column or table does not exist yet" (draft migration unapplied).
 const MISSING_SCHEMA_CODES = new Set(['42703', '42P01', 'PGRST204', 'PGRST205']);
@@ -518,10 +518,10 @@ export const quizService = {
     }
 
     // 2. Format Questions with quiz_id (serializes image_url into JSONB options)
-    const questionsPayload = validatedQuestions.map((q) => ({
+    const questionsPayload = validatedQuestions.map((q, idx) => ({
       quiz_id: quiz.id,
       question_text: q.question_text,
-      options: encodeOptionsEnvelope(q),
+      options: encodeOptionsEnvelope(q, idx),
       correct_option: q.correct_option,
       difficulty_tier: q.difficulty_tier,
       time_limit_seconds: q.time_limit_seconds,
@@ -605,7 +605,7 @@ export const quizService = {
       throw new Error(`Failed to fetch questions for quiz ${quizId}: ${questionsError.message}`);
     }
 
-    const parsedQuestions = (questions || []).map((q) => {
+    const parsedQuestions = sortByPosition((questions || []).map((q) => ({ ...q, position: decodeQuestionRow(q).position }))).map((q) => {
       const d = decodeQuestionRow(q);
       return {
         id: q.id,
@@ -769,10 +769,10 @@ export const quizService = {
         throw new Error(`Failed to clear old questions: ${delErr.message}`);
       }
 
-      const questionsPayload = validatedQuestions.map((q) => ({
+      const questionsPayload = validatedQuestions.map((q, idx) => ({
         quiz_id: quizId,
         question_text: q.question_text,
-        options: encodeOptionsEnvelope(q),
+        options: encodeOptionsEnvelope(q, idx),
         correct_option: q.correct_option,
         difficulty_tier: q.difficulty_tier,
         time_limit_seconds: q.time_limit_seconds,

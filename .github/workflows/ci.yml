@@ -21,7 +21,7 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm run check
-      - run: node --test tests/unit/
+      - run: node --test 'tests/unit/*.test.mjs'
       - run: npm run test:fallback-store
       - name: Load test script parses and refuses non-local targets
         run: |

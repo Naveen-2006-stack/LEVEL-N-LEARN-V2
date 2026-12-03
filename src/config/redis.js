@@ -179,6 +179,15 @@ class InMemoryRedisMock extends EventEmitter {
     return map && map.has(field) ? 1 : 0;
   }
 
+  async scard(key) {
+    if (this._isExpired(key)) {
+      await this.del(key);
+      return 0;
+    }
+    const set = this.sets.get(key);
+    return set ? set.size : 0;
+  }
+
   async sismember(key, member) {
     if (this._isExpired(key)) {
       await this.del(key);

@@ -22,6 +22,8 @@ export const rateLimits = {
   global: { max: envInt('RATE_LIMIT_MAX', 600) * (config.isProd ? 1 : 5), timeWindow: '1 minute' },
   auth: limit(envInt('RATE_LIMIT_AUTH_MAX', 20)),
   join: limit(envInt('RATE_LIMIT_JOIN_MAX', 900)),
+  // PIN existence checks: enough for a 300-student lab behind one NAT, but lower than join to slow PIN enumeration.
+  pinCheck: limit(envInt('RATE_LIMIT_PIN_CHECK_MAX', 400)),
   progress: limit(envInt('RATE_LIMIT_PROGRESS_MAX', 60)),
   // Gameplay is keyed per player/host + room (decoded from the signed token), so a
   // 300-student class behind one NAT does not share a bucket. Requests with no

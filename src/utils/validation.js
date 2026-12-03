@@ -156,6 +156,12 @@ export const schemas = {
       questionIndex: z.coerce.number().int().min(0).max(1000).optional(),
       // -1 = no answer (client-side timeout auto-submit); scored as wrong
       selectedOption: z.coerce.number().int().min(-1).max(20).optional().nullable(),
+      // Any question type: index (mcq/true_false), indexes (multi_select/ordering) or text (type_answer)
+      answer: z.union([
+        z.number().int().min(-1).max(20),
+        z.string().max(200),
+        z.array(z.number().int().min(0).max(20)).max(20),
+      ]).optional().nullable(),
       responseTimeMs: z.coerce.number().min(-1e9).max(1e9).optional(),
     }),
   },

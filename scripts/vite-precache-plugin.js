@@ -18,7 +18,8 @@ export function precachePlugin() {
         return d.isDirectory() ? walk(p) : [p];
       });
       const assetsDir = path.join(outDir, 'assets');
-      const files = fs.existsSync(assetsDir) ? walk(assetsDir) : [];
+      // Skip the lazy, host-only AI-from-file chunks (pdf.js, jszip): ~2 MB students never need offline.
+      const files = (fs.existsSync(assetsDir) ? walk(assetsDir) : []).filter((f) => !/[\\/](pdf|jszip)[.\w-]*\.m?js$/.test(f));
       const urls = ['/', ...files.map((f) => '/' + path.relative(outDir, f).split(path.sep).join('/'))];
       const version = crypto.createHash('sha1').update(urls.join('|')).update(fs.readFileSync(path.join(outDir, 'index.html'))).digest('hex').slice(0, 10);
       const src = fs.readFileSync(swPath, 'utf8')

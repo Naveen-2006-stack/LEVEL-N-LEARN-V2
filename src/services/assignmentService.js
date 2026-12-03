@@ -5,7 +5,7 @@ import { hmacSeed } from '../utils/cryptoUtils.js';
 import { canAccessQuiz } from './quizAccess.js';
 import {
   decodeQuestionRow, isAnswerCorrect, isAnswerShapeValid, stripAnswerKey, describeCorrectAnswer,
-  orderingPermutation, mapShownToOriginal,
+  orderingPermutation, mapShownToOriginal, sortByPosition,
 } from '../shared/questionTypes.js';
 
 /**
@@ -93,7 +93,7 @@ async function withLock(key, fn) {
 async function loadQuestions(quizId) {
   const { data, error } = await supabase
     .from('questions').select('*').eq('quiz_id', quizId).order('created_at', { ascending: true });
-  if (!error && data && data.length) return data.map(decodeQuestionRow);
+  if (!error && data && data.length) return sortByPosition(data.map(decodeQuestionRow));
   // In-memory / offline quiz fallback
   try {
     const quiz = await quizService.getQuizById(quizId);

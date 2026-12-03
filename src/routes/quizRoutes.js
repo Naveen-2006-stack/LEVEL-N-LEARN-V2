@@ -28,7 +28,7 @@ export async function quizRoutes(fastify, opts) {
 
   // Live Session Creation, PIN Validation & Anti-Cheat V2 Direct Submission
   fastify.post('/sessions', { preHandler: validate(schemas.createSession) }, quizController.createGameSession);
-  fastify.post('/sessions/validate-pin', { preHandler: validate(schemas.validatePinBody), config: { rateLimit: rateLimits.join } }, quizController.validateRoomPin);
-  fastify.get('/sessions/pin/:pin', { preHandler: validate(schemas.validatePinParam), config: { rateLimit: rateLimits.join } }, quizController.validateRoomPin);
+  fastify.post('/sessions/validate-pin', { preHandler: validate(schemas.validatePinBody), config: { rateLimit: rateLimits.pinCheck } }, quizController.validateRoomPin);
+  fastify.get('/sessions/pin/:pin', { preHandler: validate(schemas.validatePinParam), config: { rateLimit: rateLimits.pinCheck } }, quizController.validateRoomPin);
   fastify.post('/sessions/submit', { preHandler: validate(schemas.submitSessionResult) }, quizController.submitSessionResult);
 }
