@@ -2,6 +2,7 @@ import React, { useEffect, useRef } from 'react';
 import { X, Users, Trophy } from 'lucide-react';
 import { Button, Avatar } from '../common/UIComponents.jsx';
 import QrJoin from './QrJoin.jsx';
+import { useT } from '../../i18n/index.jsx';
 import '../../styles/pages/projector.css';
 
 const LETTERS = ['A', 'B', 'C', 'D'];
@@ -17,6 +18,7 @@ const displayName = (email) => String(email || 'Player').split('@')[0] || 'Playe
 export function ProjectorView({
   pin, status, players, question, questionIndex, total, timeLeft, totalSeconds, stats, leaderboard, onClose,
 }) {
+  const t = useT();
   const rootRef = useRef(null);
   const closeRef = useRef(onClose);
   closeRef.current = onClose;
@@ -53,9 +55,9 @@ export function ProjectorView({
     body = (
       <div className="pj-lobby">
         <div className="pj-lobby-main">
-          <p className="pj-kicker">Join at this site with PIN</p>
-          <div className="pj-pin" aria-label={`Room PIN ${pin}`}>{pin}</div>
-          <p className="pj-count" role="status"><Users aria-hidden="true" /> {names.length} {names.length === 1 ? 'player' : 'players'} in the lobby</p>
+          <p className="pj-kicker">{t('pj.joinAt')}</p>
+          <div className="pj-pin"><span className="sr-only">{t('arena.lobby.pinLabel')} </span>{pin}</div>
+          <p className="pj-count" role="status"><Users aria-hidden="true" /> {t(names.length === 1 ? 'pj.players.one' : 'pj.players.other', { count: names.length })}</p>
           <div className="pj-chips">
             {names.slice(0, 24).map((p, i) => (
               <span className="pj-chip" key={`${p}-${i}`}><Avatar name={p} size={36} /><span>{displayName(p)}</span></span>
@@ -70,8 +72,8 @@ export function ProjectorView({
     body = (
       <div className="pj-final">
         <Trophy className="pj-trophy" aria-hidden="true" />
-        <h2>Final results</h2>
-        {top.length === 0 ? <p>No scores were recorded.</p> : (
+        <h2>{t('pj.final')}</h2>
+        {top.length === 0 ? <p>{t('arena.final.noScores')}</p> : (
           <ol className="pj-board pj-board-final">
             {leaderboard.slice(0, 8).map((p, i) => (
               <li key={p.playerId || i} className={i < 3 ? `is-top is-top-${i + 1}` : ''}>
@@ -88,17 +90,17 @@ export function ProjectorView({
     body = (
       <div className="pj-question">
         <div className="pj-qhead">
-          <span className="pj-qn">Question {questionIndex + 1} of {total || '?'}</span>
-          <span className={`pj-timer${timeLeft <= 5 && !timeUp ? ' is-urgent' : ''}`} role="timer" aria-label={`${Math.max(0, timeLeft)} seconds left`}>
+          <span className="pj-qn">{t('arena.question.progress', { n: questionIndex + 1, total: total || '?' })}</span>
+          <span className={`pj-timer${timeLeft <= 5 && !timeUp ? ' is-urgent' : ''}`} role="timer" aria-label={t('arena.timer.secondsLeft', { seconds: Math.max(0, timeLeft) })}>
             {Math.max(0, timeLeft)}
           </span>
         </div>
-        <h2 className="pj-qtext">{question?.question_text || 'Loading question'}</h2>
-        <div className="pj-bars" role="list" aria-label="Live answer counts" aria-live="polite">
+        <h2 className="pj-qtext">{question?.question_text || t('arena.question.loading')}</h2>
+        <div className="pj-bars" role="list" aria-label={t('pj.counts')}>
           {options.map((opt, i) => {
             const c = counts[i] || 0;
             return (
-              <div className={`pj-bar opt-${SLOTS[i % 4]}`} role="listitem" key={i} aria-label={`${LETTERS[i] || i + 1}: ${c} answers`}>
+              <div className={`pj-bar opt-${SLOTS[i % 4]}`} role="listitem" key={i} aria-label={t('pj.bar', { letter: LETTERS[i] || i + 1, count: c })}>
                 <span className="pj-bar-letter">{LETTERS[i] || i + 1}</span>
                 <span className="pj-bar-main">
                   <span className="pj-bar-text">{opt}</span>
@@ -109,10 +111,10 @@ export function ProjectorView({
             );
           })}
         </div>
-        <p className="pj-answered" role="status">{answered} of {stats?.totalPlayers ?? names.length} answered</p>
+        <p className="pj-answered" role="status">{t('pj.answered', { n: answered, total: stats?.totalPlayers ?? names.length })}</p>
         {timeUp && leaderboard.length > 0 && (
-          <section className="pj-between" aria-label="Leaderboard">
-            <h3>Leaderboard</h3>
+          <section className="pj-between" aria-labelledby="pj-between-title">
+            <h3 id="pj-between-title">{t('arena.leaderboard')}</h3>
             <ol className="pj-board">
               {leaderboard.slice(0, 5).map((p, i) => (
                 <li key={p.playerId || i}>
@@ -129,10 +131,10 @@ export function ProjectorView({
   }
 
   return (
-    <div className="pj-root" ref={rootRef} tabIndex={-1} role="dialog" aria-modal="true" aria-label="Projector view" data-testid="projector-view">
+    <div className="pj-root" ref={rootRef} tabIndex={-1} role="dialog" aria-modal="true" aria-label={t('pj.view')} data-testid="projector-view">
       <div className="pj-top">
         <span className="pj-brand">PIN <b>{pin}</b></span>
-        <Button size="sm" variant="secondary" icon={<X />} onClick={onClose} id="projector-exit-btn">Exit projector (Esc)</Button>
+        <Button size="sm" variant="secondary" icon={<X />} onClick={onClose} id="projector-exit-btn">{t('pj.exit')}</Button>
       </div>
       {body}
     </div>

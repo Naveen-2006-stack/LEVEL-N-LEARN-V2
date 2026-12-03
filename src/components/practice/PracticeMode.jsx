@@ -2,7 +2,8 @@ import React, { useEffect, useMemo, useState, useRef } from 'react';
 import { ArrowUp, ArrowDown, X, PartyPopper } from 'lucide-react';
 import authService from '../../services/authService.js';
 import { Alert, AnswerOption, Button, Card, ProgressBar, LoadingSkeleton } from '../common/UIComponents.jsx';
-import { isAnswerCorrect, describeCorrectAnswer, QUESTION_TYPE_LABELS } from '../../shared/questionTypes.js';
+import { isAnswerCorrect, describeCorrectAnswer } from '../../shared/questionTypes.js';
+import { useT } from '../../i18n/index.jsx';
 import '../../styles/globals.css';
 import '../../styles/pages/practice.css';
 
@@ -27,6 +28,7 @@ function scramble(n, seed) {
  * value shapes match src/shared/questionTypes.js.
  */
 function PracticeAnswerInput({ q, value, onChange, disabled }) {
+  const t = useT();
   const type = q.question_type || 'mcq';
   const opts = q.options || [];
   const move = (pos, dir) => {
@@ -40,7 +42,7 @@ function PracticeAnswerInput({ q, value, onChange, disabled }) {
   if (type === 'type_answer') {
     return (
       <div className="pr-type">
-        <label htmlFor="pr-typed">Your answer</label>
+        <label htmlFor="pr-typed">{t('common.yourAnswer')}</label>
         <input id="pr-typed" className="input" type="text" autoComplete="off" value={value || ''} disabled={disabled}
           onChange={(e) => onChange(e.target.value)} />
       </div>
@@ -48,14 +50,14 @@ function PracticeAnswerInput({ q, value, onChange, disabled }) {
   }
   if (type === 'ordering') {
     return (
-      <ol className="pr-order" aria-label="Arrange in the correct order">
+      <ol className="pr-order" aria-label={t('common.arrange')}>
         {value.map((optIdx, pos) => (
           <li key={optIdx}>
             <span className="pr-order-n" aria-hidden="true">{pos + 1}</span>
             <span className="pr-order-text">{opts[optIdx]}</span>
             <span className="pr-order-btns">
-              <Button variant="ghost" size="sm" aria-label={`Move "${opts[optIdx]}" up`} icon={<ArrowUp />} disabled={disabled || pos === 0} onClick={() => move(pos, -1)} />
-              <Button variant="ghost" size="sm" aria-label={`Move "${opts[optIdx]}" down`} icon={<ArrowDown />} disabled={disabled || pos === value.length - 1} onClick={() => move(pos, 1)} />
+              <Button variant="ghost" size="sm" aria-label={t('common.moveUp', { text: opts[optIdx] })} icon={<ArrowUp />} disabled={disabled || pos === 0} onClick={() => move(pos, -1)} />
+              <Button variant="ghost" size="sm" aria-label={t('common.moveDown', { text: opts[optIdx] })} icon={<ArrowDown />} disabled={disabled || pos === value.length - 1} onClick={() => move(pos, 1)} />
             </span>
           </li>
         ))}
@@ -64,7 +66,7 @@ function PracticeAnswerInput({ q, value, onChange, disabled }) {
   }
   const multi = type === 'multi_select';
   return (
-    <div className="pr-opts" role={multi ? 'group' : 'radiogroup'} aria-label={multi ? 'Select all that apply' : 'Choose one'}>
+    <div className="pr-opts" role={multi ? 'group' : 'radiogroup'} aria-label={multi ? t('common.selectAll') : t('common.chooseOne')}>
       {opts.map((text, i) => {
         const selected = multi ? value.includes(i) : value === i;
         return (
@@ -94,7 +96,8 @@ const hasInput = (q, v) => {
 };
 
 export default function PracticeMode({ sessionId, onClose }) {
-  const [load, setLoad] = useState({ loading: true, error: '', data: null });
+  const t = useT();
+  const [load, setLoad] = useState({ loading: true, error: '', unavailable: false, data: null });
   const [queue, setQueue] = useState([]);      // question objects still to get right
   const [value, setValue] = useState(null);
   const [result, setResult] = useState(null);  // null | { ok, q }
@@ -110,20 +113,25 @@ export default function PracticeMode({ sessionId, onClose }) {
       .then(async (res) => {
         const json = await res.json().catch(() => null);
         if (!res.ok || !json?.success) {
-          const msg = json?.code === 'MIGRATION_PENDING' ? 'Practice needs a database update that has not been applied yet.' : (json?.error || 'Could not load your review.');
-          throw new Error(msg);
+          // 403 / 409 / 503 (and a pending migration) mean "not available right now", not a failure.
+          if ([403, 409, 503].includes(res.status) || json?.code === 'MIGRATION_PENDING') {
+            const e = new Error('unavailable');
+            e.unavailable = true;
+            throw e;
+          }
+          throw new Error(json?.error || t('practice.loadFail'));
         }
         return json.data;
       })
       .then((data) => {
         if (!live) return;
         const missed = data.questions.filter((x) => !x.isCorrect).map((x) => x.question);
-        setLoad({ loading: false, error: '', data });
+        setLoad({ loading: false, error: '', unavailable: false, data });
         setQueue(missed);
         setStartTotal(missed.length);
         if (missed[0]) setValue(initialValue(missed[0], 1));
       })
-      .catch((e) => live && setLoad({ loading: false, error: e.message, data: null }));
+      .catch((e) => live && setLoad({ loading: false, error: e.unavailable ? '' : (e.message || t('practice.loadFail')), unavailable: !!e.unavailable, data: null }));
     return () => { live = false; };
   }, [sessionId]);
 
@@ -148,35 +156,36 @@ export default function PracticeMode({ sessionId, onClose }) {
 
   let body;
   if (load.loading) body = <LoadingSkeleton count={3} height="56px" />;
-  else if (load.error) body = <Alert variant="error" title="Practice unavailable">{load.error}</Alert>;
+  else if (load.unavailable) body = <Alert variant="info" title={t('practice.notReadyTitle')}>{t('practice.notReady')}</Alert>;
+  else if (load.error) body = <Alert variant="error" title={t('practice.unavailableTitle')}>{load.error}</Alert>;
   else if (startTotal === 0) {
     body = (
-      <div className="pr-done"><PartyPopper size={36} aria-hidden="true" /><h2 tabIndex={-1} ref={headingRef}>Nothing to practise</h2><p>You got every question right in this session.</p></div>
+      <div className="pr-done"><PartyPopper size={36} aria-hidden="true" /><h2 tabIndex={-1} ref={headingRef}>{t('practice.nothingTitle')}</h2><p>{t('practice.nothingText')}</p></div>
     );
   } else if (!current) {
     body = (
-      <div className="pr-done"><PartyPopper size={36} aria-hidden="true" /><h2 tabIndex={-1} ref={headingRef}>All caught up</h2>
-        <p role="status">You got all {startTotal} missed {startTotal === 1 ? 'question' : 'questions'} right in {attempts} {attempts === 1 ? 'try' : 'tries'}.</p></div>
+      <div className="pr-done"><PartyPopper size={36} aria-hidden="true" /><h2 tabIndex={-1} ref={headingRef}>{t('practice.caughtUpTitle')}</h2>
+        <p role="status">{t('practice.caughtUpText', { total: startTotal, attempts })}</p></div>
     );
   } else {
     body = (
       <>
-        <ProgressBar value={done} max={startTotal} label="Practice progress" />
-        <p className="pr-count" aria-live="polite">{done} of {startTotal} mastered{queue.length > 0 ? ` - ${queue.length} left` : ''}</p>
+        <ProgressBar value={done} max={startTotal} label={t('practice.progress')} />
+        <p className="pr-count" aria-live="polite">{t('practice.mastered', { done, total: startTotal, left: queue.length })}</p>
         <Card className="pr-card">
-          <span className="pr-type-label">{QUESTION_TYPE_LABELS[current.question_type || 'mcq']}</span>
+          <span className="pr-type-label">{t(`qtype.${current.question_type || 'mcq'}`)}</span>
           <h2 className="pr-q" tabIndex={-1} ref={headingRef}>{current.question_text}</h2>
           {current.image_url && <img className="pr-img" src={current.image_url} alt="" />}
           <PracticeAnswerInput q={current} value={value} onChange={setValue} disabled={!!result} />
           <div aria-live="polite" className="pr-feedback">
             {result && (result.ok
-              ? <Alert variant="success" title="Correct">Nice work.</Alert>
-              : <Alert variant="error" title="Not quite">The answer is: {feedbackText}. This one will come back.</Alert>)}
+              ? <Alert variant="success" title={t('arena.feedback.correct')}>{t('practice.correctNice')}</Alert>
+              : <Alert variant="error" title={t('arena.feedback.wrong')}>{t('practice.answerIs', { answer: feedbackText })}</Alert>)}
           </div>
           <div className="pr-actions">
             {result
-              ? <Button onClick={next}>{result.ok && queue.length === 1 ? 'Finish' : 'Next'}</Button>
-              : <Button disabled={!hasInput(current, value)} onClick={check}>Check answer</Button>}
+              ? <Button onClick={next}>{result.ok && queue.length === 1 ? t('practice.finish') : t('practice.next')}</Button>
+              : <Button disabled={!hasInput(current, value)} onClick={check}>{t('practice.check')}</Button>}
           </div>
         </Card>
       </>
@@ -184,14 +193,14 @@ export default function PracticeMode({ sessionId, onClose }) {
   }
 
   return (
-    <div className="pr-overlay" role="dialog" aria-modal="true" aria-label="Practice what you missed">
+    <div className="pr-overlay" role="dialog" aria-modal="true" aria-label={t('practice.title')}>
       <div className="pr-shell">
         <header className="pr-head">
-          <h1>Practice what you missed</h1>
-          <Button variant="ghost" icon={<X />} onClick={onClose}>Close</Button>
+          <h1>{t('practice.title')}</h1>
+          <Button variant="ghost" icon={<X />} onClick={onClose}>{t('common.close')}</Button>
         </header>
         {body}
-        {!load.loading && (load.error || !current) && <div className="pr-actions"><Button variant="secondary" onClick={onClose}>Back to results</Button></div>}
+        {!load.loading && (load.error || load.unavailable || !current) && <div className="pr-actions"><Button variant="secondary" onClick={onClose}>{t('practice.back')}</Button></div>}
       </div>
     </div>
   );

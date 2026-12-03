@@ -3,11 +3,13 @@ import { useNavigate, useParams } from 'react-router-dom';
 import AppShell from '../common/AppShell.jsx';
 import { Alert, Card, EmptyState, LoadingSkeleton, Select } from '../common/UIComponents.jsx';
 import { progressGet, semesterOptions } from './progressApi.js';
+import { useT } from '../../i18n/index.jsx';
 import '../../styles/globals.css';
 import '../../styles/pages/progress.css';
 
 /** /progress/course/:course : per-course XP leaderboard with a course + semester picker. */
 export default function CourseLeaderboard() {
+  const t = useT();
   const { course } = useParams();
   const navigate = useNavigate();
   const [courses, setCourses] = useState([]);
@@ -28,10 +30,10 @@ export default function CourseLeaderboard() {
     progressGet(`/courses/${encodeURIComponent(course)}/leaderboard${q}`, ctrl.signal)
       .then((r) => {
         if (r.data?.code === 'MIGRATION_PENDING') setState({ loading: false, error: '', pending: true, data: null });
-        else if (!r.ok) setState({ loading: false, error: r.data?.error || 'Could not load the leaderboard', pending: false, data: null });
+        else if (!r.ok) setState({ loading: false, error: r.data?.error || t('prog.course.loadFail'), pending: false, data: null });
         else { setState({ loading: false, error: '', pending: false, data: r.data }); if (!semester) setSemester(r.data.semester.key); }
       })
-      .catch((e) => { if (e.name !== 'AbortError') setState({ loading: false, error: 'Network error', pending: false, data: null }); });
+      .catch((e) => { if (e.name !== 'AbortError') setState({ loading: false, error: t('prog.network'), pending: false, data: null }); });
     return () => ctrl.abort();
   }, [course, semester]);
 
@@ -44,50 +46,50 @@ export default function CourseLeaderboard() {
       <div className="prog">
         <header className="prog-head">
           <div>
-            <h1>{course ? `${course} leaderboard` : 'Course leaderboard'}</h1>
-            <p>Top 50 by XP this semester.</p>
+            <h1>{course ? t('prog.course.title', { course }) : t('prog.courseBoard')}</h1>
+            <p>{t('prog.course.top')}</p>
           </div>
           <div className="prog-pickers">
-            <Select label="Course" value={course || ''} onChange={(e) => e.target.value && navigate(`/progress/course/${encodeURIComponent(e.target.value)}`)}>
-              <option value="">Choose a course</option>
+            <Select label={t('prog.course')} value={course || ''} onChange={(e) => e.target.value && navigate(`/progress/course/${encodeURIComponent(e.target.value)}`)}>
+              <option value="">{t('prog.course.choose')}</option>
               {[...new Set([...(course ? [course] : []), ...courses])].map((c) => <option key={c} value={c}>{c}</option>)}
             </Select>
             {options.length > 0 && (
-              <Select label="Semester" value={semester} onChange={(e) => setSemester(e.target.value)}>
+              <Select label={t('prog.semester')} value={semester} onChange={(e) => setSemester(e.target.value)}>
                 {options.map((o) => <option key={o.key} value={o.key}>{o.label}</option>)}
               </Select>
             )}
           </div>
         </header>
 
-        <nav aria-label="Progress sections" className="prog-tabs">
-          <a href="/progress" onClick={(e) => { e.preventDefault(); navigate('/progress'); }}>My progress</a>
-          <a href={course ? `/progress/course/${encodeURIComponent(course)}` : '/progress/course'} aria-current="page">Course leaderboard</a>
+        <nav aria-label={t('prog.sections')} className="prog-tabs">
+          <a href="/progress" onClick={(e) => { e.preventDefault(); navigate('/progress'); }}>{t('prog.mine')}</a>
+          <a href={course ? `/progress/course/${encodeURIComponent(course)}` : '/progress/course'} aria-current="page">{t('prog.courseBoard')}</a>
         </nav>
 
         <div aria-live="polite">
-          {!course && <EmptyState title="Pick a course" description={courses.length ? 'Choose one of your courses above.' : 'Courses appear here once you play or host quizzes that have a course set.'} />}
+          {!course && <EmptyState title={t('prog.course.pick')} description={courses.length ? t('prog.course.pickText') : t('prog.course.pickEmpty')} />}
           {course && loading && <LoadingSkeleton count={5} height="44px" />}
-          {pending && <Alert variant="info" title="Coming soon">Course leaderboards need a database update. Please check back later.</Alert>}
-          {error && <Alert variant="error" title="Something went wrong">{error}</Alert>}
-          {data && data.entries.length === 0 && <EmptyState title="No games yet" description="Nobody has played a quiz from this course this semester." />}
+          {pending && <Alert variant="info" title={t('prog.course.soon')}>{t('prog.course.soonText')}</Alert>}
+          {error && <Alert variant="error" title={t('prog.wrong')}>{error}</Alert>}
+          {data && data.entries.length === 0 && <EmptyState title={t('prog.noGames')} description={t('prog.course.noneText')} />}
           {data && data.entries.length > 0 && (
             <Card as="section" className="board-card">
               <table className="board">
-                <caption className="sr-only">{course} leaderboard, {data.semester.label}</caption>
-                <thead><tr><th scope="col">Rank</th><th scope="col">Player</th><th scope="col">Level</th><th scope="col" className="num">XP</th></tr></thead>
+                <caption className="sr-only">{t('prog.course.caption', { course, semester: data.semester.label })}</caption>
+                <thead><tr><th scope="col">{t('prog.course.rank')}</th><th scope="col">{t('prog.course.player')}</th><th scope="col">{t('prog.course.level')}</th><th scope="col" className="num">XP</th></tr></thead>
                 <tbody>
                   {data.entries.map((e) => (
                     <tr key={`${e.rank}-${e.name}-${e.xp}`} className={e.isMe ? 'is-me' : undefined} aria-current={e.isMe ? 'true' : undefined}>
-                      <td>{e.rank}</td><td className="board-name">{e.name}{e.isMe ? ' (you)' : ''}</td><td>{e.level}</td><td className="num">{e.xp}</td>
+                      <td>{e.rank}</td><td className="board-name">{e.name}{e.isMe ? t('prog.course.you') : ''}</td><td>{e.level}</td><td className="num">{e.xp}</td>
                     </tr>
                   ))}
                 </tbody>
               </table>
               {data.me && !meInTop && (
-                <p className="board-me">Your rank: <strong>#{data.me.rank}</strong> of {data.totalPlayers} with {data.me.xp} XP</p>
+                <p className="board-me">{t('prog.course.yourRank')} <strong>#{data.me.rank}</strong> {t('prog.course.yourRankRest', { total: data.totalPlayers, xp: data.me.xp })}</p>
               )}
-              {!data.me && <p className="board-me small">You have not played in this course this semester.</p>}
+              {!data.me && <p className="board-me small">{t('prog.course.notPlayed')}</p>}
             </Card>
           )}
         </div>

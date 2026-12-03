@@ -2,6 +2,7 @@ import React, {
   createContext, forwardRef, useCallback, useContext, useEffect, useId, useMemo, useRef, useState,
 } from 'react';
 import { createPortal } from 'react-dom';
+import { useT } from '../../i18n/index.jsx';
 import { Sparkles, AlertCircle, CheckCircle2, Info, TriangleAlert, X } from 'lucide-react';
 
 /* All visuals come from classes in globals.css, which read CSS variables from
@@ -349,15 +350,16 @@ export function useToast() { return useContext(ToastContext) || FALLBACK_TOAST; 
 /* ---------- Quiz primitives ---------- */
 /** letter: 'A'-'D'. State flags: selected, correct, wrong, dimmed. */
 export function AnswerOption({ letter = 'A', children, selected, correct, wrong, dimmed, disabled, onClick, className = '', ...rest }) {
+  const t = useT();
   const l = String(letter).toUpperCase();
-  const state = correct ? ', correct answer' : wrong ? ', wrong answer' : selected ? ', selected' : '';
+  const state = correct ? t('option.correct') : wrong ? t('option.wrong') : selected ? t('option.selected') : '';
   return (
     <button
       type="button"
       className={cx('opt', `opt-${l.toLowerCase()}`, selected && 'is-selected', correct && 'is-correct', wrong && 'is-wrong', dimmed && 'is-dimmed', className)}
       disabled={disabled}
-      aria-pressed={selected || undefined}
-      aria-label={typeof children === 'string' ? `Option ${l}: ${children}${state}` : undefined}
+      aria-pressed={selected === undefined ? undefined : !!selected}
+      aria-label={typeof children === 'string' ? `${t('option.label', { letter: l, text: children })}${state}` : undefined}
       onClick={onClick}
       {...rest}
     >
@@ -368,11 +370,12 @@ export function AnswerOption({ letter = 'A', children, selected, correct, wrong,
 }
 
 export function TimerRing({ seconds, total, size = 56, urgentAt = 5, className = '' }) {
+  const t = useT();
   const r = 22; const C = 2 * Math.PI * r;
   const frac = total > 0 ? Math.max(0, Math.min(1, seconds / total)) : 0;
   const urgent = seconds <= urgentAt;
   return (
-    <div className={cx('timer-ring', urgent && 'is-urgent', className)} style={{ '--size': `${size}px` }} role="timer" aria-label={`${Math.max(0, Math.ceil(seconds))} seconds left`}>
+    <div className={cx('timer-ring', urgent && 'is-urgent', className)} style={{ '--size': `${size}px` }} role="timer" aria-label={t('arena.timer.secondsLeft', { seconds: Math.max(0, Math.ceil(seconds)) })}>
       <svg viewBox="0 0 52 52" aria-hidden="true">
         <circle className="track" cx="26" cy="26" r={r} fill="none" strokeWidth="5" />
         <circle className="arc" cx="26" cy="26" r={r} fill="none" strokeWidth="5" strokeLinecap="round" strokeDasharray={C} strokeDashoffset={C * (1 - frac)} />

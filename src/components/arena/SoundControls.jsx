@@ -1,6 +1,7 @@
 import React from 'react';
 import { Volume2, VolumeX, Music } from 'lucide-react';
 import { Button } from '../common/UIComponents.jsx';
+import { useT } from '../../i18n/index.jsx';
 
 /**
  * Sound controls for the Arena top bar.
@@ -8,6 +9,7 @@ import { Button } from '../common/UIComponents.jsx';
  *  - player: local mute button, shown only while the host has sound on
  */
 export function SoundControls({ isHost, roomEnabled, onToggleRoom, busy, muted, onToggleMute }) {
+  const t = useT();
   return (
     <span className="sound-controls">
       {isHost && (
@@ -20,7 +22,7 @@ export function SoundControls({ isHost, roomEnabled, onToggleRoom, busy, muted, 
           disabled={busy}
           id="sound-room-toggle"
         >
-          Sound for everyone: {roomEnabled ? 'On' : 'Off'}
+          {t('sound.everyone', { state: roomEnabled ? t('sound.on') : t('sound.off') })}
         </Button>
       )}
       {roomEnabled && (
@@ -32,7 +34,7 @@ export function SoundControls({ isHost, roomEnabled, onToggleRoom, busy, muted, 
           onClick={onToggleMute}
           id="sound-mute-toggle"
         >
-          {muted ? 'Unmute' : 'Mute'}
+          {muted ? t('sound.unmute') : t('sound.mute')}
         </Button>
       )}
     </span>

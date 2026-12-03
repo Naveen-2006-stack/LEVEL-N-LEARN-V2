@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { Button, TextInput } from '../common/UIComponents.jsx';
-import { AVATARS, NICKNAME_MAX, validateNickname } from '../../shared/avatars.js';
+import { AVATARS, NICKNAME_MAX, NICKNAME_MIN, validateNickname } from '../../shared/avatars.js';
+import { useT } from '../../i18n/index.jsx';
 import '../../styles/pages/lobby-identity.css';
 
 /** Emoji avatar chip. */
@@ -15,6 +16,7 @@ export function AvatarBadge({ avatar, size = 32, teamColor }) {
 
 /** Nickname + avatar picker shown before a player joins a room. */
 export default function LobbyIdentity({ defaultName = '', initialAvatar = 'fox', busy = false, onSubmit }) {
+  const t = useT();
   const [nickname, setNickname] = useState(defaultName);
   const [avatar, setAvatar] = useState(initialAvatar);
   const [error, setError] = useState('');
@@ -22,35 +24,39 @@ export default function LobbyIdentity({ defaultName = '', initialAvatar = 'fox',
   const submit = (e) => {
     e.preventDefault();
     const v = validateNickname(nickname);
-    if (!v.ok) { setError(v.error); return; }
+    if (!v.ok) {
+      const range = { min: NICKNAME_MIN, max: NICKNAME_MAX };
+      setError(v.value.length < NICKNAME_MIN ? t('arena.identity.errLen', range) : t('arena.identity.errWord'));
+      return;
+    }
     setError('');
     onSubmit({ nickname: v.value, avatar });
   };
 
   return (
     <form className="id-form" onSubmit={submit} noValidate>
-      <h1>Pick your look</h1>
-      <p>This is what everyone sees on the leaderboard. Your email stays private.</p>
+      <h1>{t('arena.identity.title')}</h1>
+      <p>{t('arena.identity.text')}</p>
       <TextInput
-        label="Nickname"
+        label={t('arena.identity.nickname')}
         value={nickname}
         maxLength={NICKNAME_MAX}
         autoComplete="off"
         autoFocus
         error={error}
-        hint={`2 to ${NICKNAME_MAX} characters`}
+        hint={t('arena.identity.hint', { min: NICKNAME_MIN, max: NICKNAME_MAX })}
         onChange={(e) => setNickname(e.target.value)}
       />
       <fieldset className="id-avatars">
-        <legend>Avatar</legend>
-        <div className="id-avatar-grid" role="radiogroup" aria-label="Avatar">
+        <legend>{t('arena.identity.avatar')}</legend>
+        <div className="id-avatar-grid" role="radiogroup" aria-label={t('arena.identity.avatar')}>
           {AVATARS.map((a) => (
             <button
               key={a.id}
               type="button"
               role="radio"
               aria-checked={avatar === a.id}
-              aria-label={a.label}
+              aria-label={t(`avatar.${a.id}`)}
               className={`id-avatar-option${avatar === a.id ? ' is-selected' : ''}`}
               onClick={() => setAvatar(a.id)}
             >
@@ -59,7 +65,7 @@ export default function LobbyIdentity({ defaultName = '', initialAvatar = 'fox',
           ))}
         </div>
       </fieldset>
-      <Button type="submit" size="lg" loading={busy}>Join game</Button>
+      <Button type="submit" size="lg" loading={busy}>{t('arena.identity.join')}</Button>
     </form>
   );
 }

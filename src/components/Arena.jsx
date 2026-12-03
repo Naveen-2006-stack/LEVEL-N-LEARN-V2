@@ -13,6 +13,7 @@ import {
 } from './common/UIComponents.jsx';
 import AnswerInput from './arena/AnswerInput.jsx';
 import { QUESTION_TYPE_LABELS } from '../shared/questionTypes.js';
+import { useI18n } from '../i18n/index.jsx';
 import LobbyIdentity, { AvatarBadge } from './arena/LobbyIdentity.jsx'; // lobby-identity
 import { TeamsPanel, TeamBoard } from './arena/TeamsPanel.jsx'; // lobby-identity
 import { defaultNickname, defaultAvatar } from '../shared/avatars.js'; // lobby-identity
@@ -39,7 +40,9 @@ const MAX_RETRIES = 6;
 const LETTERS = ['A', 'B', 'C', 'D'];
 const CONFETTI_COLORS = ['var(--av-1)', 'var(--av-2)', 'var(--av-3)', 'var(--av-4)', 'var(--av-5)', 'var(--av-6)'];
 
-const ordinal = (n) => {
+// English gets 1st/2nd/3rd; other languages get the plain number (their ordinal forms are not suffixes).
+const ordinal = (n, lang = 'en') => {
+  if (lang !== 'en') return String(n);
   const s = ['th', 'st', 'nd', 'rd'];
   const v = n % 100;
   return `${n}${s[(v - 20) % 10] || s[v] || s[0]}`;
@@ -48,24 +51,30 @@ const displayName = (email) => String(email || 'Player').split('@')[0] || 'Playe
 
 /* ---------- Leaderboard panel: top 5 plus a sticky "you" row ---------- */
 function Leaderboard({ leaderboard, myId, myName }) {
+  const { t, lang } = useI18n();
   const isMe = (p) => (myId && p.playerId === myId) || (!myId && p.username === myName);
   const top = leaderboard.slice(0, 5);
   const meIdx = leaderboard.findIndex(isMe);
   const meOutside = meIdx >= 5 ? leaderboard[meIdx] : null;
-  const row = (p, idx) => (
-    <li key={p.playerId || `${p.username}-${idx}`} className={`board-row${isMe(p) ? ' is-me' : ''}`} aria-current={isMe(p) ? 'true' : undefined}>
-      <span className="rank">{idx + 1}</span>
-      {p.avatar && <AvatarBadge avatar={p.avatar} size={24} />}
-      <span className="name" title={p.username}>{isMe(p) ? 'You' : displayName(p.username)}</span>
-      {p.hasViolation && <span className="flag">Flagged</span>}
-      <span className="pts">{p.score}</span>
-    </li>
-  );
+  const row = (p, idx) => {
+    const me = isMe(p);
+    const name = me ? t('arena.leaderboard.you') : displayName(p.username);
+    const label = t(me ? 'arena.board.rowMe' : 'arena.board.row', { rank: ordinal(idx + 1, lang), name, score: p.score });
+    return (
+      <li key={p.playerId || `${p.username}-${idx}`} className={`board-row${me ? ' is-me' : ''}`} aria-current={me ? 'true' : undefined} aria-label={label}>
+        <span className="rank" aria-hidden="true">{idx + 1}</span>
+        {p.avatar && <AvatarBadge avatar={p.avatar} size={24} />}
+        <span className="name" title={p.username} aria-hidden="true">{name}</span>
+        {p.hasViolation && <span className="flag">{t('arena.leaderboard.flagged')}</span>}
+        <span className="pts" aria-hidden="true">{p.score}</span>
+      </li>
+    );
+  };
   return (
-    <section className="arena-board" aria-label="Leaderboard">
-      <h3>Live arena leaderboard</h3>
+    <section className="arena-board" aria-labelledby="arena-board-title">
+      <h3 id="arena-board-title">{t('arena.leaderboard.live')}</h3>
       {leaderboard.length === 0 ? (
-        <p className="board-empty">Rankings appear after the first answer.</p>
+        <p className="board-empty">{t('arena.leaderboard.empty')}</p>
       ) : (
         <>
           <ol>{top.map(row)}</ol>
@@ -88,20 +97,21 @@ function Confetti() {
 }
 
 function Podium({ leaderboard, myId, myName }) {
+  const { t } = useI18n();
   const isMe = (p) => (myId && p.playerId === myId) || (!myId && p.username === myName);
   const top = leaderboard.slice(0, 3);
   // Visual order: 2nd, 1st, 3rd
   const order = [1, 0, 2].filter((i) => top[i]);
   return (
-    <div className="podium" role="list" aria-label="Top three players">
+    <div className="podium" role="list" aria-label={t('arena.podium')}>
       {order.map((i) => {
         const p = top[i];
         return (
           <div key={p.playerId || i} role="listitem" className={`podium-col p${i + 1}${isMe(p) ? ' is-me' : ''}`}>
             {p.avatar ? <AvatarBadge avatar={p.avatar} size={44} /> : <Avatar name={p.username} size={44} />}
-            <div className="who" title={p.username}>{isMe(p) ? 'You' : displayName(p.username)}</div>
-            <div className="score">{p.score} pts</div>
-            <div className="podium-block" aria-label={`Place ${i + 1}`}>{i + 1}</div>
+            <div className="who" title={p.username}>{isMe(p) ? t('arena.leaderboard.you') : displayName(p.username)}</div>
+            <div className="score">{t('arena.pts', { n: p.score })}</div>
+            <div className="podium-block" aria-label={t('arena.place', { n: i + 1 })}>{i + 1}</div>
           </div>
         );
       })}
@@ -115,11 +125,19 @@ function Podium({ leaderboard, myId, myName }) {
  * option and the response time, and displays whatever the server returns.
  */
 export function Arena({ roomPin, onStatusChange }) {
+  const { t, lang } = useI18n();
+  const tRef = useRef(t);
+  tRef.current = t;
   const navigate = useNavigate();
   const reduceMotion = useReducedMotion();
   const currentUser = authService.getCurrentUser();
   const [practiceSessionId, setPracticeSessionId] = useState(null);
   const [practiceOpen, setPracticeOpen] = useState(false);
+  // "Practice what you missed" is only offered to players who actually answered a question (kept per tab session).
+  const answeredKey = `arena_answered_${roomPin}`;
+  const [answeredAny, setAnsweredAny] = useState(() => {
+    try { return sessionStorage.getItem(answeredKey) === '1'; } catch (e) { return false; }
+  });
   const username = currentUser?.email || 'netid@srmist.edu.in';
   const userId = currentUser?.id;
   const userToken = currentUser?.token;
@@ -193,8 +211,8 @@ export function Arena({ roomPin, onStatusChange }) {
     try { sessionStorage.setItem(identityStorageKey, JSON.stringify(identity)); } catch (e) { /* storage unavailable */ }
     setRetryNonce((n) => n + 1);
   };
-  const setTeamsAction = (count) => hostAction('/api/game/host-action', { actionType: 'set_teams', teamCount: count }, 'Could not change teams.');
-  const moveToTeam = (pid, team) => hostAction('/api/game/host-action', { actionType: 'move_player', playerId: pid, team }, 'Could not move that player.');
+  const setTeamsAction = (count) => hostAction('/api/game/host-action', { actionType: 'set_teams', teamCount: count }, t('arena.host.teamsFail'));
+  const moveToTeam = (pid, team) => hostAction('/api/game/host-action', { actionType: 'move_player', playerId: pid, team }, t('arena.host.moveFail'));
 
   const isHost = useMemo(() => {
     // Host controls only appear when the server says this account owns the room (host_id match).
@@ -235,11 +253,11 @@ export function Arena({ roomPin, onStatusChange }) {
     if (typeof data.currentStreak === 'number') setStreak(data.currentStreak);
     if (typeof data.newTotalAP === 'number') setAp(data.newTotalAP);
     if (data.isStreakActive) {
-      setStreakMessage('Hot streak: 1.5x points on your next question.');
+      setStreakMessage(t('arena.hotStreak'));
       if (streakTimerRef.current) clearTimeout(streakTimerRef.current);
       streakTimerRef.current = setTimeout(() => setStreakMessage(''), 3000);
     }
-  }, []);
+  }, [t]);
 
   const handleAnswerTimeout = useCallback(() => {
     if (answeredRef.current || isHostRef.current) return;
@@ -372,7 +390,7 @@ export function Arena({ roomPin, onStatusChange }) {
         stopTimer();
         break;
       case 'error':
-        setErrorMsg(message || data?.message || 'Something went wrong.');
+        setErrorMsg(message || data?.message || t('arena.error.generic'));
         break;
       default:
         break;
@@ -448,14 +466,14 @@ export function Arena({ roomPin, onStatusChange }) {
           connectedRef.current = true;
           handlerRef.current({ event: 'room_state_sync', data: data.data });
         } else {
-          const msg = data?.error || 'Could not join this room.';
+          const msg = data?.error || tRef.current('arena.error.joinRoom');
           teardown();
           connectedRef.current = false;
           setErrorMsg(msg);
           setConnectionState(res.status === 404 || /not found|does not exist|no active|invalid pin/i.test(msg) ? 'NOT_FOUND' : 'ERROR');
         }
       } catch (e) {
-        if (!cancelled) fail(attempt, 'Could not reach the game server.');
+        if (!cancelled) fail(attempt, tRef.current('arena.error.unreachable'));
       }
     };
 
@@ -469,7 +487,7 @@ export function Arena({ roomPin, onStatusChange }) {
         if (cancelled || channelRef.current !== channel) return;
         if (status === 'SUBSCRIBED') join(attempt);
         else if (status === 'CLOSED' || status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') {
-          fail(attempt, 'The live connection was lost.');
+          fail(attempt, tRef.current('arena.error.liveLost'));
         }
       });
     }
@@ -533,8 +551,11 @@ export function Arena({ roomPin, onStatusChange }) {
       ...(Number.isInteger(answer) ? { selectedOption: answer } : {}),
       responseTimeMs: Math.max(0, Math.min(limitMsRef.current, elapsed)),
     }).then((res) => res.json()).then((data) => {
-      if (data?.success) applyAnswerResult(data);
-      else throw new Error(data?.error || 'Answer was not accepted.');
+      if (data?.success) {
+        applyAnswerResult(data);
+        setAnsweredAny(true);
+        try { sessionStorage.setItem(answeredKey, '1'); } catch (e) { /* storage unavailable */ }
+      } else throw new Error(data?.error || t('arena.error.notAccepted'));
     }).catch((err) => {
       // Let the player try again if the request never landed and time remains.
       if (Date.now() - startedAtRef.current < limitMsRef.current) {
@@ -542,9 +563,9 @@ export function Arena({ roomPin, onStatusChange }) {
         setHasAnswered(false);
         setSelectedOption(null);
       }
-      setSubmitError(err?.message && err.message !== 'Failed to fetch' ? err.message : 'Your answer did not send. Check your connection and tap again.');
+      setSubmitError(err?.message && err.message !== 'Failed to fetch' ? err.message : t('arena.submitError'));
     });
-  }, [roomPin, postJson, applyAnswerResult]);
+  }, [roomPin, postJson, applyAnswerResult, answeredKey, t]);
 
   const hostAction = async (url, body, failMsg) => {
     setHostError('');
@@ -564,13 +585,13 @@ export function Arena({ roomPin, onStatusChange }) {
   };
   const hostStartGame = () => {
     if (Object.keys(players).length === 0) {
-      setHostError('Cannot start: at least one player must join the lobby.');
+      setHostError(t('arena.host.cannotStart'));
       return;
     }
-    hostAction('/api/game/host-action', { actionType: 'start_game' }, 'Could not start the game. Try again.');
+    hostAction('/api/game/host-action', { actionType: 'start_game' }, t('arena.host.startFail'));
   };
-  const hostNextQuestion = () => hostAction('/api/game/host-action', { actionType: 'next_question' }, 'Could not move to the next question.');
-  const hostEndGame = () => hostAction('/api/game/end', {}, 'Could not end the game.');
+  const hostNextQuestion = () => hostAction('/api/game/host-action', { actionType: 'next_question' }, t('arena.host.nextFail'));
+  const hostEndGame = () => hostAction('/api/game/end', {}, t('arena.host.endFail'));
 
   const retryNow = () => { setErrorMsg(''); setRetryNonce((n) => n + 1); };
 
@@ -599,6 +620,16 @@ export function Arena({ roomPin, onStatusChange }) {
     return () => window.removeEventListener('keydown', onKey);
   }, [canAnswer, optionCount, submitAnswer]);
 
+  // Screen readers: move focus to the new question heading, and to the "Game over" heading at the end.
+  const qHeadingRef = useRef(null);
+  const finalHeadingRef = useRef(null);
+  useEffect(() => {
+    if (status === 'active') qHeadingRef.current?.focus({ preventScroll: true });
+  }, [gameState.currentQuestionIndex, status]);
+  useEffect(() => {
+    if (status === 'completed') finalHeadingRef.current?.focus({ preventScroll: true });
+  }, [status]);
+
   /* ---------- projector / QR / sound ---------- */
   const soundRoom = !!gameState.sound;
   const soundCtl = useArenaSound({ roomEnabled: soundRoom, status: gameState.status, timeLeft, feedback: answerFeedback, isHost });
@@ -609,21 +640,21 @@ export function Arena({ roomPin, onStatusChange }) {
     try {
       const res = await postJson('/api/game/host-action', { roomPin, token: userToken, actionType: 'set_sound', value: !soundRoom });
       if (res.ok) setGameState((prev) => ({ ...prev, sound: !soundRoom }));
-      else setHostError('Could not change the sound setting.');
-    } catch (e) { setHostError('Could not change the sound setting.'); }
+      else setHostError(t('arena.host.soundFail'));
+    } catch (e) { setHostError(t('arena.host.soundFail')); }
   };
 
   /* ---------- screens ---------- */
   const statusState = connectionState === 'CONNECTED' ? '' : connectionState === 'CONNECTING' || connectionState === 'RECONNECTING' ? 'is-warn' : 'is-bad';
-  const statusLabel = connectionState === 'CONNECTED' ? 'Connected' : connectionState === 'CONNECTING' ? 'Connecting' : connectionState === 'RECONNECTING' ? 'Reconnecting' : 'Offline';
+  const statusLabel = connectionState === 'CONNECTED' ? t('arena.status.connected') : connectionState === 'CONNECTING' ? t('arena.status.connecting') : connectionState === 'RECONNECTING' ? t('arena.status.reconnecting') : t('arena.status.offline');
 
   const topBar = (
     <div className="arena-bar">
-      <Button variant="secondary" size="sm" icon={<ArrowLeft />} onClick={() => setExitOpen(true)}>Exit</Button>
-      <span className="arena-pin">Live room PIN: <b>{roomPin}</b></span>
+      <Button variant="secondary" size="sm" icon={<ArrowLeft />} onClick={() => setExitOpen(true)}>{t('arena.exit')}</Button>
+      <span className="arena-pin">{t('arena.livePin')} <b>{roomPin}</b></span>
       <span className="arena-bar-tools">
         <SoundControls isHost={isHost} roomEnabled={soundRoom} onToggleRoom={hostToggleSound} busy={hostBusy} muted={soundCtl.muted} onToggleMute={soundCtl.toggleMute} />
-        {isHost && <Button size="sm" variant="secondary" icon={<Presentation />} onClick={() => setProjector(true)} id="projector-toggle-btn">Projector mode</Button>}
+        {isHost && <Button size="sm" variant="secondary" icon={<Presentation />} onClick={() => setProjector(true)} id="projector-toggle-btn">{t('arena.projector')}</Button>}
       </span>
       <span className={`arena-status ${statusState}`} role="status"><i aria-hidden="true" /><span>{statusLabel}</span></span>
     </div>
@@ -633,16 +664,16 @@ export function Arena({ roomPin, onStatusChange }) {
     <Modal
       open={exitOpen}
       onClose={() => setExitOpen(false)}
-      title="Leave this game?"
+      title={t('arena.leave.title')}
       size="sm"
       footer={(
         <>
-          <Button variant="secondary" onClick={() => setExitOpen(false)}>Stay in game</Button>
-          <Button variant="danger" icon={<LogOut />} onClick={() => navigate('/dashboard')}>Leave</Button>
+          <Button variant="secondary" onClick={() => setExitOpen(false)}>{t('arena.leave.stay')}</Button>
+          <Button variant="danger" icon={<LogOut />} onClick={() => navigate('/dashboard')}>{t('arena.leave.confirm')}</Button>
         </>
       )}
     >
-      <p>{isHost ? 'Players stay in the room, but you will leave the host controls.' : 'Your score so far is kept if you rejoin before the game ends.'}</p>
+      <p>{isHost ? t('arena.leave.hostText') : t('arena.leave.playerText')}</p>
     </Modal>
   );
 
@@ -663,16 +694,16 @@ export function Arena({ roomPin, onStatusChange }) {
     </div>
   );
 
-  const goDashboard = <Button onClick={() => navigate('/dashboard')}>Back to dashboard</Button>;
+  const goDashboard = <Button onClick={() => navigate('/dashboard')}>{t('common.backDashboard')}</Button>;
 
   // Configuration error (missing public Supabase settings)
   if (connectionState === 'CONFIG') {
     return frame(
       <div className="arena-center">
         <Settings size={40} aria-hidden="true" />
-        <h1>Live games are not set up</h1>
-        <Alert variant="error" title="Missing configuration" className="arena-alert">
-          The realtime service settings (VITE_SUPABASE_URL and VITE_SUPABASE_PUBLISHABLE_KEY) are not configured for this site. Tell the site administrator.
+        <h1>{t('arena.config.title')}</h1>
+        <Alert variant="error" title={t('arena.config.alertTitle')} className="arena-alert">
+          {t('arena.config.alertText')}
         </Alert>
         {goDashboard}
       </div>,
@@ -695,7 +726,7 @@ export function Arena({ roomPin, onStatusChange }) {
   if (connectionState === 'NOT_FOUND') {
     return frame(
       <div className="arena-center">
-        <EmptyState icon={SearchX} title="Room not found" description={`No active game uses PIN ${roomPin}. Check the PIN with your host, or the game may have ended.`} actionText="Back to dashboard" onAction={() => navigate('/dashboard')} />
+        <EmptyState icon={SearchX} title={t('arena.notFound.title')} description={t('arena.notFound.text', { pin: roomPin })} actionText={t('common.backDashboard')} onAction={() => navigate('/dashboard')} />
       </div>,
     );
   }
@@ -704,8 +735,8 @@ export function Arena({ roomPin, onStatusChange }) {
     return frame(
       <div className="arena-center">
         <XCircle size={40} aria-hidden="true" />
-        <h1>You were removed from the game</h1>
-        <p>The host removed you from this room. You can join another game from the dashboard.</p>
+        <h1>{t('arena.kicked.title')}</h1>
+        <p>{t('arena.kicked.text')}</p>
         {goDashboard}
       </div>,
     );
@@ -715,13 +746,13 @@ export function Arena({ roomPin, onStatusChange }) {
     return frame(
       <div className="arena-center">
         <WifiOff size={40} aria-hidden="true" />
-        <h1>{connectionState === 'ERROR' ? 'Could not join the game' : 'Connection lost'}</h1>
-        <Alert variant="error" title="What happened" className="arena-alert">
-          {errorMsg || 'We could not stay connected to the game server. Check your internet connection and try again.'}
+        <h1>{connectionState === 'ERROR' ? t('arena.error.joinTitle') : t('arena.connectionLost')}</h1>
+        <Alert variant="error" title={t('arena.error.what')} className="arena-alert">
+          {errorMsg || t('arena.error.fallback')}
         </Alert>
         <div className="arena-actions">
-          <Button onClick={retryNow}>Retry</Button>
-          <Button variant="secondary" onClick={() => navigate('/dashboard')}>Back to dashboard</Button>
+          <Button onClick={retryNow}>{t('arena.retry')}</Button>
+          <Button variant="secondary" onClick={() => navigate('/dashboard')}>{t('common.backDashboard')}</Button>
         </div>
       </div>,
     );
@@ -731,8 +762,8 @@ export function Arena({ roomPin, onStatusChange }) {
   if (status === 'connecting' && gameState.questions.length === 0 && Object.keys(players).length === 0 && playerId === null) {
     return frame(
       <div className="arena-center" aria-busy="true">
-        <h1>Joining room {roomPin}</h1>
-        <p role="status">{connectionState === 'RECONNECTING' && retryInfo ? `Reconnecting (attempt ${retryInfo.attempt} of ${MAX_RETRIES})` : 'Connecting to the game'}</p>
+        <h1>{t('arena.joining', { pin: roomPin })}</h1>
+        <p role="status">{connectionState === 'RECONNECTING' && retryInfo ? t('arena.reconnecting', { attempt: retryInfo.attempt, max: MAX_RETRIES }) : t('arena.connecting')}</p>
         <div className="arena-skeleton">
           <Skeleton height={56} />
           <Skeleton height={56} />
@@ -743,9 +774,9 @@ export function Arena({ roomPin, onStatusChange }) {
   }
 
   const reconnectBanner = connectionState === 'RECONNECTING' ? (
-    <Alert variant="warning" title="Connection lost" className="arena-alert">
-      Reconnecting{retryInfo ? ` (attempt ${retryInfo.attempt} of ${MAX_RETRIES})` : ''}. Your score is safe.{' '}
-      <Button size="sm" variant="secondary" onClick={retryNow}>Retry now</Button>
+    <Alert variant="warning" title={t('arena.connectionLost')} className="arena-alert">
+      {retryInfo ? `${t('arena.reconnecting', { attempt: retryInfo.attempt, max: MAX_RETRIES })}.` : t('arena.reconnectingPlain')} {t('arena.scoreSafe')}{' '}
+      <Button size="sm" variant="secondary" onClick={retryNow}>{t('arena.retryNow')}</Button>
     </Alert>
   ) : null;
 
@@ -761,19 +792,19 @@ export function Arena({ roomPin, onStatusChange }) {
         <span className="arena-pulse" aria-hidden="true" />
         {isHost ? (
           <>
-            <h1>Waiting for host to launch</h1>
-            <p>Share this PIN so players can join.</p>
-            <div className="arena-pin-big" aria-label={`Room PIN ${roomPin}`}>{roomPin}</div>
+            <h1>{t('arena.lobby.hostTitle')}</h1>
+            <p>{t('arena.lobby.sharePin')}</p>
+            <div className="arena-pin-big"><span className="sr-only">{t('arena.lobby.pinLabel')} </span>{roomPin}</div>
             <QrJoin pin={roomPin} />
           </>
         ) : (
           <>
-            <h1>You&rsquo;re in</h1>
+            <h1>{t('arena.lobby.youreIn')}</h1>
             <div className="arena-chip">{myProfile.avatar ? <AvatarBadge avatar={myProfile.avatar} size={32} /> : <Avatar name={username} size={32} />}<span>{myProfile.nickname || myName}</span></div>
-            <p role="status">Waiting for host to launch. The game starts automatically.</p>
+            <p role="status">{t('arena.lobby.waiting')}</p>
           </>
         )}
-        <div className="arena-count" role="status"><Users size={20} aria-hidden="true" /> {playerCount} verified {playerCount === 1 ? 'player' : 'players'} in lobby</div>
+        <div className="arena-count" role="status"><Users size={20} aria-hidden="true" /> {t(playerCount === 1 ? 'arena.lobby.players.one' : 'arena.lobby.players.other', { count: playerCount })}</div>
         {playerCount > 0 && (
           <div className="arena-chips">
             {Object.entries(players).map(([pid, p]) => (
@@ -786,10 +817,10 @@ export function Arena({ roomPin, onStatusChange }) {
           <>
             {hostError && <Alert variant="error" className="arena-alert">{hostError}</Alert>}
             <Button id="start-arena-btn" size="lg" icon={<Zap />} onClick={hostStartGame} disabled={playerCount === 0 || hostBusy}>
-              {playerCount === 0 ? 'Waiting for players' : 'Start Arena Competition'}
+              {playerCount === 0 ? t('arena.lobby.waitingPlayers') : t('arena.lobby.start')}
             </Button>
             {playerCount === 0 && (
-              <p id="zero-players-warning">At least 1 verified player must join before you can start.</p>
+              <p id="zero-players-warning">{t('arena.lobby.needOne')}</p>
             )}
           </>
         )}
@@ -807,19 +838,19 @@ export function Arena({ roomPin, onStatusChange }) {
         {showConfetti && <Confetti />}
         {practiceOpen && <PracticeMode sessionId={practiceSessionId} onClose={() => setPracticeOpen(false)} />}
         <Trophy size={40} aria-hidden="true" />
-        <h1>Game over</h1>
-        <p role="status">
-          {mine ? `You finished ${ordinal(myRank)} with ${mine.score} points.` : 'Final results are in.'}
+        <h1 ref={finalHeadingRef} tabIndex={-1}>{t('arena.final.title')}</h1>
+        <p>
+          {mine ? t('arena.final.finished', { rank: ordinal(myRank, lang), score: mine.score }) : t('arena.final.resultsIn')}
         </p>
         {leaderboard.length === 0 ? (
-          <p>No scores were recorded.</p>
+          <p>{t('arena.final.noScores')}</p>
         ) : (
           <>
             <Podium leaderboard={leaderboard} myId={playerId} myName={username} />
             <TeamBoard teamBoard={teamBoard} />
             {rest.length > 0 && (
-              <section className="arena-board arena-results" aria-label="Full results">
-                <h3>All players</h3>
+              <section className="arena-board arena-results" aria-label={t('arena.leaderboard.full')}>
+                <h3>{t('arena.leaderboard.all')}</h3>
                 <ol>
                   {rest.map((p, i) => {
                     const me = (playerId && p.playerId === playerId) || (!playerId && p.username === username);
@@ -827,7 +858,7 @@ export function Arena({ roomPin, onStatusChange }) {
                       <li key={p.playerId || i} className={`board-row${me ? ' is-me' : ''}`}>
                         <span className="rank">{i + 4}</span>
                         {p.avatar && <AvatarBadge avatar={p.avatar} size={24} />}
-                        <span className="name" title={p.username}>{me ? 'You' : displayName(p.username)}</span>
+                        <span className="name" title={p.username}>{me ? t('arena.leaderboard.you') : displayName(p.username)}</span>
                         <span className="pts">{p.score}</span>
                       </li>
                     );
@@ -838,12 +869,12 @@ export function Arena({ roomPin, onStatusChange }) {
           </>
         )}
         {!isHost && mine && (
-          <div className="arena-mine"><div className="arena-stat"><small>Action points earned</small><b>+{mine.actionPoints || 0}</b></div></div>
+          <div className="arena-mine"><div className="arena-stat"><small>{t('arena.final.actionPoints')}</small><b>+{mine.actionPoints || 0}</b></div></div>
         )}
         <div className="arena-actions">
           {goDashboard}
-          {!isHost && practiceSessionId && <Button variant="highlight" onClick={() => setPracticeOpen(true)}>Practice what you missed</Button>}
-          {!isHost && <Button variant="secondary" onClick={() => navigate('/')}>Play again</Button>}
+          {!isHost && practiceSessionId && answeredAny && <Button variant="highlight" onClick={() => setPracticeOpen(true)}>{t('arena.practice')}</Button>}
+          {!isHost && <Button variant="secondary" onClick={() => navigate('/')}>{t('arena.final.playAgain')}</Button>}
         </div>
       </div>,
     );
@@ -859,12 +890,21 @@ export function Arena({ roomPin, onStatusChange }) {
 
   let hint = '';
   let hintLocked = false;
-  if (isHost) hint = 'Players are answering. Options are visible to you only for reference.';
-  else if (hasAnswered && !revealed) { hint = 'Answer locked. Waiting for the result.'; hintLocked = true; }
-  else if (hasAnswered) { hint = 'Answer locked.'; hintLocked = true; }
-  else if (timeUp) hint = "Time's up.";
-  else if (qType === 'mcq' || qType === 'true_false') hint = 'Tap an answer, or press 1-4 or A-D.';
-  else hint = QUESTION_TYPE_LABELS[qType] || 'Answer the question.';
+  if (isHost) hint = t('arena.hint.host');
+  else if (hasAnswered && !revealed) { hint = t('arena.hint.lockedWaiting'); hintLocked = true; }
+  else if (hasAnswered) { hint = t('arena.hint.locked'); hintLocked = true; }
+  else if (timeUp) hint = t('arena.hint.timeUp');
+  else if (qType === 'mcq' || qType === 'true_false') hint = t('arena.hint.tap');
+  else hint = QUESTION_TYPE_LABELS[qType] ? t(`qtype.${qType}`) : t('arena.hint.answer');
+
+  // One polite live region for what changes during a question: time milestones and "answer locked".
+  // The result sheet announces the outcome, so this stays silent once feedback arrives.
+  let liveMsg = '';
+  if (!revealed) {
+    if (timeUp) liveMsg = t('arena.hint.timeUp');
+    else if (hasAnswered) liveMsg = t('arena.hint.lockedWaiting');
+    else if (timeLeft === 10 || timeLeft === 5) liveMsg = t('arena.timer.secondsLeft', { seconds: timeLeft });
+  }
 
   return frame(
     <>
@@ -873,18 +913,19 @@ export function Arena({ roomPin, onStatusChange }) {
         <div style={{ minWidth: 0 }}>
           <div className="arena-hud">
             <div className="arena-progress">
-              <span className="arena-qn">Question {qn} of {total || '?'}</span>
-              <ProgressBar value={qn} max={Math.max(total, 1)} label="Question progress" />
+              <span className="arena-qn">{t('arena.question.progress', { n: qn, total: total || '?' })}</span>
+              <p className="sr-only" role="status" key={qn}>{t('arena.question.progress', { n: qn, total: total || '?' })}</p>
+              <ProgressBar value={qn} max={Math.max(total, 1)} label={t('arena.question.progressLabel')} />
             </div>
             <TimerRing seconds={timeLeft} total={questionSeconds} size={64} />
           </div>
 
           {!isHost && (
-            <div className="arena-stats" aria-live="polite">
-              <div className="arena-stat"><small>Score</small><b>{score}</b></div>
-              <div className="arena-stat"><small>Streak</small><b><Flame aria-hidden="true" />{streak}</b></div>
-              <div className="arena-stat"><small>Action points</small><b><Zap aria-hidden="true" />{ap}</b></div>
-              {myRank !== null && <div className="arena-stat"><small>Rank</small><b>{ordinal(myRank)}</b></div>}
+            <div className="arena-stats">
+              <div className="arena-stat"><small>{t('arena.stat.score')}</small><b>{score}</b></div>
+              <div className="arena-stat"><small>{t('arena.stat.streak')}</small><b><Flame aria-hidden="true" />{streak}</b></div>
+              <div className="arena-stat"><small>{t('arena.stat.actionPoints')}</small><b><Zap aria-hidden="true" />{ap}</b></div>
+              {myRank !== null && <div className="arena-stat"><small>{t('arena.stat.rank')}</small><b>{ordinal(myRank, lang)}</b></div>}
             </div>
           )}
 
@@ -892,9 +933,9 @@ export function Arena({ roomPin, onStatusChange }) {
 
           <div className="arena-question">
             {currentQuestion?.difficulty_tier && <div className="arena-tier">{currentQuestion.difficulty_tier}</div>}
-            {isHost && currentQuestion && <div className="arena-type">{QUESTION_TYPE_LABELS[qType] || qType}</div>}
-            <h2>{currentQuestion?.question_text || 'Loading question'}</h2>
-            {currentQuestion?.image_url && <img src={currentQuestion.image_url} alt="Question illustration" />}
+            {isHost && currentQuestion && <div className="arena-type">{QUESTION_TYPE_LABELS[qType] ? t(`qtype.${qType}`) : qType}</div>}
+            <h2 ref={qHeadingRef} tabIndex={-1}>{currentQuestion?.question_text || t('arena.question.loading')}</h2>
+            {currentQuestion?.image_url && <img src={currentQuestion.image_url} alt={t('arena.image.alt')} />}
           </div>
 
           <AnswerInput
@@ -905,26 +946,28 @@ export function Arena({ roomPin, onStatusChange }) {
             feedback={answerFeedback}
             submitted={selectedOption}
             onSubmit={submitAnswer}
+            describedBy="arena-hint"
           />
 
-          <div className={`arena-hint${hintLocked ? ' is-locked' : ''}`} role="status" aria-live="polite">{hint}</div>
+          <div id="arena-hint" className={`arena-hint${hintLocked ? ' is-locked' : ''}`}>{hint}</div>
+          <p className="sr-only" role="status">{liveMsg}</p>
           {submitError && <Alert variant="error" className="arena-alert">{submitError}</Alert>}
 
           {isHost && (
             <div className="arena-host">
-              <h3>Host control console</h3>
+              <h3>{t('arena.host.console')}</h3>
               {hostError && <Alert variant="error" className="arena-alert">{hostError}</Alert>}
               <div className="row">
                 {isLastQuestion ? (
-                  <Button variant="danger" onClick={hostEndGame} disabled={timeLeft > 0 || hostBusy}>End game</Button>
+                  <Button variant="danger" onClick={hostEndGame} disabled={timeLeft > 0 || hostBusy}>{t('arena.host.end')}</Button>
                 ) : (
                   <>
-                    <Button icon={<ArrowRight />} onClick={hostNextQuestion} disabled={timeLeft > 0 || hostBusy}>Next question</Button>
-                    <Button variant="danger" onClick={hostEndGame} disabled={hostBusy}>End game early</Button>
+                    <Button icon={<ArrowRight />} onClick={hostNextQuestion} disabled={timeLeft > 0 || hostBusy}>{t('arena.host.next')}</Button>
+                    <Button variant="danger" onClick={hostEndGame} disabled={hostBusy}>{t('arena.host.endEarly')}</Button>
                   </>
                 )}
               </div>
-              {timeLeft > 0 && <p className="arena-hint"><Clock size={14} aria-hidden="true" /> Wait for the timer to finish before moving on.</p>}
+              {timeLeft > 0 && <p className="arena-hint"><Clock size={14} aria-hidden="true" /> {t('arena.host.waitTimer')}</p>}
             </div>
           )}
         </div>
@@ -933,26 +976,31 @@ export function Arena({ roomPin, onStatusChange }) {
         <TeamBoard teamBoard={teamBoard} />
       </div>
 
+      <div role="status" aria-live="polite" aria-atomic="true">
       {showSheet && (
-        <div className={`arena-sheet ${answerFeedback.timedOut ? 'is-timeout' : answerFeedback.isCorrect ? 'is-correct' : 'is-wrong'}`} role="status" aria-live="assertive">
+        <div className={`arena-sheet ${answerFeedback.timedOut ? 'is-timeout' : answerFeedback.isCorrect ? 'is-correct' : 'is-wrong'}`}>
           <div className="arena-sheet-inner">
             {answerFeedback.isCorrect ? <CheckCircle2 className="big" aria-hidden="true" /> : <XCircle className="big" aria-hidden="true" />}
             <div>
-              <h3>{answerFeedback.timedOut ? "Time's up" : answerFeedback.isCorrect ? 'Correct' : 'Not quite'}</h3>
+              <h3>{answerFeedback.timedOut ? t('arena.feedback.timeUp') : answerFeedback.isCorrect ? t('arena.feedback.correct') : t('arena.feedback.wrong')}</h3>
               <p>
-                {myRank !== null ? `You are ${ordinal(myRank)}` : 'Waiting for rankings'}
-                {rankDelta !== null && rankDelta !== 0 ? ` (${rankDelta > 0 ? `up ${rankDelta}` : `down ${Math.abs(rankDelta)}`})` : ''}
-                {streak >= 2 ? `, ${streak} in a row` : ''}
+                {myRank !== null ? t('arena.feedback.youAre', { rank: ordinal(myRank, lang) }) : t('arena.feedback.waitingRank')}
+                {rankDelta !== null && rankDelta !== 0 ? ` (${rankDelta > 0 ? t('arena.feedback.up', { n: rankDelta }) : t('arena.feedback.down', { n: Math.abs(rankDelta) })})` : ''}
+                {streak >= 2 ? `, ${t('arena.feedback.streak', { n: streak })}` : ''}
               </p>
             </div>
-            <span className="pts">+{answerFeedback.pointsAwarded}</span>
+            <span className="pts">
+              <span aria-hidden="true">+{answerFeedback.pointsAwarded}</span>
+              <span className="sr-only">{t('arena.pointsGained', { n: answerFeedback.pointsAwarded })}</span>
+            </span>
           </div>
         </div>
       )}
+      </div>
 
-      <Modal open={isObscured && !isHost && status === 'active'} onClose={undefined} dismissOnBackdrop={false} title="You left the quiz" size="sm"
-        footer={<Button onClick={resetObscured}>I am back, resume quiz</Button>}>
-        <p>You switched tabs, minimized the window, or used a restricted shortcut. This event was logged for your host.</p>
+      <Modal open={isObscured && !isHost && status === 'active'} onClose={undefined} dismissOnBackdrop={false} title={t('arena.away.title')} size="sm"
+        footer={<Button data-autofocus onClick={resetObscured}>{t('arena.away.resume')}</Button>}>
+        <p>{t('arena.away.text')}</p>
       </Modal>
     </>,
   );

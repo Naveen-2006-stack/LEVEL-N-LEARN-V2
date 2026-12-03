@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { ArrowUp, ArrowDown } from 'lucide-react';
 import { AnswerOption, Button, TextInput } from '../common/UIComponents.jsx';
+import { useT } from '../../i18n/index.jsx';
 
 const LETTERS = 'ABCDEFGH';
 
@@ -10,6 +11,7 @@ const LETTERS = 'ABCDEFGH';
  * Remount per question (key it) so state resets.
  */
 export default function HwAnswerInput({ question, disabled = false, onSubmit }) {
+  const t = useT();
   const type = question.question_type || 'mcq';
   const opts = question.options || [];
   const [single, setSingle] = useState(null);
@@ -37,7 +39,7 @@ export default function HwAnswerInput({ question, disabled = false, onSubmit }) 
   return (
     <form className="hw-answer" onSubmit={submit}>
       {(type === 'mcq' || type === 'true_false') && (
-        <div className="hw-opts" role="group" aria-label="Answer choices">
+        <div className="hw-opts" role="group" aria-label={t('hw.choices')}>
           {opts.map((o, i) => (
             <AnswerOption key={i} letter={LETTERS[i] || 'A'} selected={single === i} disabled={disabled} onClick={() => setSingle(i)}>{o}</AnswerOption>
           ))}
@@ -45,7 +47,7 @@ export default function HwAnswerInput({ question, disabled = false, onSubmit }) 
       )}
 
       {type === 'multi_select' && (
-        <div className="hw-opts" role="group" aria-label="Select all that apply">
+        <div className="hw-opts" role="group" aria-label={t('common.selectAll')}>
           {opts.map((o, i) => (
             <AnswerOption
               key={i}
@@ -62,7 +64,7 @@ export default function HwAnswerInput({ question, disabled = false, onSubmit }) 
 
       {type === 'type_answer' && (
         <TextInput
-          label="Your answer"
+          label={t('common.yourAnswer')}
           value={text}
           maxLength={200}
           autoComplete="off"
@@ -72,19 +74,19 @@ export default function HwAnswerInput({ question, disabled = false, onSubmit }) 
       )}
 
       {type === 'ordering' && (
-        <ol className="hw-order" aria-label="Arrange in the correct order">
+        <ol className="hw-order" aria-label={t('common.arrange')}>
           {order.map((optIdx, pos) => (
             <li key={optIdx}>
               <span className="hw-order-num" aria-hidden="true">{pos + 1}</span>
               <span className="hw-order-text">{opts[optIdx]}</span>
-              <Button variant="ghost" size="sm" className="btn-icon" icon={<ArrowUp />} aria-label={`Move ${opts[optIdx]} up`} disabled={disabled || pos === 0} onClick={() => move(pos, -1)} />
-              <Button variant="ghost" size="sm" className="btn-icon" icon={<ArrowDown />} aria-label={`Move ${opts[optIdx]} down`} disabled={disabled || pos === order.length - 1} onClick={() => move(pos, 1)} />
+              <Button variant="ghost" size="sm" className="btn-icon" icon={<ArrowUp />} aria-label={t('common.moveUp', { text: opts[optIdx] })} disabled={disabled || pos === 0} onClick={() => move(pos, -1)} />
+              <Button variant="ghost" size="sm" className="btn-icon" icon={<ArrowDown />} aria-label={t('common.moveDown', { text: opts[optIdx] })} disabled={disabled || pos === order.length - 1} onClick={() => move(pos, 1)} />
             </li>
           ))}
         </ol>
       )}
 
-      <Button type="submit" disabled={!ready || disabled} loading={disabled && ready}>Submit answer</Button>
+      <Button type="submit" disabled={!ready || disabled} loading={disabled && ready}>{t('arena.submit')}</Button>
     </form>
   );
 }
