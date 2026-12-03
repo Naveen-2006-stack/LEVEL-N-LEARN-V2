@@ -8,6 +8,7 @@ import { signAuthToken, hashPassword, verifyPassword, verifyAuthToken } from '..
 import { passwordResetService } from '../services/passwordResetService.js';
 import { emailService } from '../services/emailService.js';
 import { stripAnswerKey } from '../shared/questionTypes.js';
+import { isAdminAccount } from '../utils/adminCheck.js';
 import { canAccessQuiz, getSharedRoles } from '../services/quizAccess.js';
 
 /**
@@ -16,6 +17,13 @@ import { canAccessQuiz, getSharedRoles } from '../services/quizAccess.js';
  * This is the ONLY source of truth for "who is making this request" --
  * client-supplied userId/hostId/creatorId fields are never trusted.
  */
+// @example.com is a test-only domain: never accepted in production.
+function isCampusEmail(cleanEmail) {
+  return cleanEmail.endsWith('@srmist.edu.in')
+    || (process.env.NODE_ENV !== 'production' && cleanEmail.endsWith('@example.com'));
+}
+
+
 function getVerifiedIdentity(request) {
   const header = request.headers?.authorization;
   const headerToken = header && header.startsWith('Bearer ') ? header.slice(7) : null;
@@ -41,20 +49,19 @@ export const quizController = {
       }
 
       const cleanEmail = email.trim().toLowerCase();
-      const isSrmist = cleanEmail.endsWith('@srmist.edu.in');
-      const isSuperAdmin = cleanEmail === 'quizsrm@gmail.com';
-      // @example.com is a test-only domain: never accepted in production.
-      const isTestDomain = process.env.NODE_ENV !== 'production' && cleanEmail.endsWith('@example.com');
 
-      if (!isSrmist && !isSuperAdmin && !isTestDomain) {
+      // Query user profile (supports both email and username matching)
+      const user = await quizService.findUserByEmail(cleanEmail);
+
+      // Campus emails only. The one exception is an account an operator has
+      // already made an admin in the database (e.g. the seeded admin on a
+      // non-campus address); no email address grants a role by itself.
+      if (!isCampusEmail(cleanEmail) && !(user?.role === 'super_admin' && user.email === cleanEmail)) {
         return reply.code(403).send({
           success: false,
           error: 'Access Denied: Must be an official @srmist.edu.in campus email address.',
         });
       }
-
-      // Query user profile (supports both email and username matching)
-      const user = await quizService.findUserByEmail(cleanEmail);
 
       if (!user) {
         return reply.code(401).send({
@@ -88,7 +95,7 @@ export const quizController = {
       }
 
       const netId = cleanEmail.split('@')[0];
-      const role = user.role || (isSuperAdmin ? 'super_admin' : 'user');
+      const role = user.role || 'user';
       const token = signAuthToken({ userId: user.id, username: netId, role });
 
       return reply.code(200).send({
@@ -129,12 +136,9 @@ export const quizController = {
       }
 
       const cleanEmail = email.trim().toLowerCase();
-      const isSrmist = cleanEmail.endsWith('@srmist.edu.in');
-      const isSuperAdmin = cleanEmail === 'quizsrm@gmail.com';
-      // @example.com is a test-only domain: never accepted in production.
-      const isTestDomain = process.env.NODE_ENV !== 'production' && cleanEmail.endsWith('@example.com');
 
-      if (!isSrmist && !isSuperAdmin && !isTestDomain) {
+      // Self-registration is campus-only and always creates a plain 'user'.
+      if (!isCampusEmail(cleanEmail)) {
         return reply.code(403).send({
           success: false,
           error: 'Access Denied: Must be an official @srmist.edu.in campus email address.',
@@ -150,7 +154,6 @@ export const quizController = {
 
       // Cryptographically hash password
       const { hash, salt } = hashPassword(password);
-      const isSuper = cleanEmail === 'quizsrm@gmail.com';
 
       // Persist user record (handles both new and provisional records, rejects existing registered accounts)
       const newUser = await quizService.registerUser({
@@ -158,7 +161,7 @@ export const quizController = {
         email: cleanEmail,
         passwordHash: hash,
         salt,
-        role: isSuper ? 'super_admin' : 'user',
+        role: 'user',
       });
 
       // Return registration success (Notice: NO AUTH TOKEN returned to enforce clean sign-in verification)
@@ -469,7 +472,7 @@ export const quizController = {
       const quiz = await quizService.getQuizById(id);
 
       const decoded = getVerifiedIdentity(request);
-      const isAdmin = !!decoded && decoded.role === 'super_admin';
+      const isAdmin = await isAdminAccount(decoded);
       // Owner, super_admin and people the quiz is shared with see the answer key.
       const canViewKey = !!decoded?.userId && (await canAccessQuiz(decoded.userId, id, 'view', { isAdmin })).allowed;
 
@@ -504,7 +507,7 @@ export const quizController = {
       }
 
       const { id } = request.params;
-      const access = await canAccessQuiz(decoded.userId, id, 'edit', { isAdmin: decoded.role === 'super_admin' });
+      const access = await canAccessQuiz(decoded.userId, id, 'edit', { isAdmin: await isAdminAccount(decoded) });
       if (!access.exists) {
         return reply.code(404).send({ success: false, error: 'Quiz not found' });
       }
@@ -538,7 +541,7 @@ export const quizController = {
       }
 
       const { id } = request.params;
-      const access = await canAccessQuiz(decoded.userId, id, 'owner', { isAdmin: decoded.role === 'super_admin' });
+      const access = await canAccessQuiz(decoded.userId, id, 'owner', { isAdmin: await isAdminAccount(decoded) });
       if (!access.exists) {
         return reply.code(404).send({ success: false, error: 'Quiz not found' });
       }

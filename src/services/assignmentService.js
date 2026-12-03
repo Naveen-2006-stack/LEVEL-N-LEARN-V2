@@ -3,6 +3,7 @@ import { supabase } from '../config/supabase.js';
 import { quizService } from './quizService.js';
 import { hmacSeed } from '../utils/cryptoUtils.js';
 import { canAccessQuiz } from './quizAccess.js';
+import { isAdminAccount } from '../utils/adminCheck.js';
 import {
   decodeQuestionRow, isAnswerCorrect, isAnswerShapeValid, stripAnswerKey, describeCorrectAnswer,
   orderingPermutation, mapShownToOriginal, sortByPosition,
@@ -183,7 +184,7 @@ export const assignmentService = {
     const { data: a, error } = await supabase.from('assignments').select('*').eq('id', assignmentId).maybeSingle();
     if (error) throw dbFail(error, 'Could not load assignment');
     if (!a) throw new AssignmentError(404, 'Assignment not found', 'NOT_FOUND');
-    if (a.host_id !== identity.userId && identity.role !== 'super_admin') {
+    if (a.host_id !== identity.userId && !(await isAdminAccount(identity))) {
       throw new AssignmentError(403, 'Only the host can see these results', 'FORBIDDEN');
     }
     const { data: attempts, error: aErr } = await supabase.from('assignment_attempts').select('*').eq('assignment_id', a.id);
@@ -234,7 +235,7 @@ export const assignmentService = {
     const { data: a, error } = await supabase.from('assignments').select('id, host_id').eq('id', assignmentId).maybeSingle();
     if (error) throw dbFail(error, 'Could not load assignment');
     if (!a) throw new AssignmentError(404, 'Assignment not found', 'NOT_FOUND');
-    if (a.host_id !== identity.userId && identity.role !== 'super_admin') {
+    if (a.host_id !== identity.userId && !(await isAdminAccount(identity))) {
       throw new AssignmentError(403, 'Only the host can delete this assignment', 'FORBIDDEN');
     }
     const { error: dErr } = await supabase.from('assignments').delete().eq('id', a.id);

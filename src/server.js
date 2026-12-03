@@ -11,6 +11,7 @@ import { supabase } from './config/supabase.js';
 import { quizRoutes } from './routes/quizRoutes.js';
 import { bankRoutes } from './routes/bankRoutes.js';
 import { uploadRoutes } from './routes/uploadRoutes.js';
+import { adminRoutes } from './routes/adminRoutes.js';
 import { gameRoutes } from './routes/gameRoutes.js';
 import { reportRoutes } from './routes/reportRoutes.js';
 import { checkRedisHealth, closeRedis, redisReady, getLiveRedisClient } from './config/redis.js';
@@ -102,7 +103,7 @@ await server.register(fastifyCors, {
     if (!config.isProd && localOrigin.test(origin)) return cb(null, true);
     return cb(null, false);
   },
-  methods: ['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS'],
+  methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
   allowedHeaders: ['Content-Type', 'Authorization'],
   credentials: false,
   maxAge: 600,
@@ -234,6 +235,7 @@ server.setNotFoundHandler((request, reply) => {
 await server.register(quizRoutes, { prefix: '/api' });
 await server.register(bankRoutes, { prefix: '/api' });
 await server.register(uploadRoutes, { prefix: '/api' });
+await server.register(adminRoutes, { prefix: '/api' });
 await server.register(gameRoutes, { prefix: '/api' });
 await server.register(reportRoutes, { prefix: '/api' });
 await server.register(progressRoutes, { prefix: '/api' });

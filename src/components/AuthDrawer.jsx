@@ -66,9 +66,14 @@ export function AuthDrawer({ isOpen, onClose, initialTab = 'signin', pendingRoom
     return () => clearTimeout(t);
   }, [activeTab, isOpen]);
 
-  const isSrmistDomain = authService.isValidSrmistEmail(email);
+  // Register is campus-only; sign-in and reset only need a plausible email (server decides).
+  const isSrmistDomain = activeTab === 'register'
+    ? authService.isValidSrmistEmail(email)
+    : authService.isPlausibleEmail(email);
   const hasTypedEmail = email.trim().length > 0;
-  const emailError = hasTypedEmail && !isSrmistDomain ? DOMAIN_ERROR : undefined;
+  const emailError = hasTypedEmail && !isSrmistDomain
+    ? (activeTab === 'register' ? DOMAIN_ERROR : 'Enter a valid email address.')
+    : undefined;
 
   const handleTabSwitch = (tab) => {
     setActiveTab(tab);
@@ -83,7 +88,7 @@ export function AuthDrawer({ isOpen, onClose, initialTab = 'signin', pendingRoom
     setSuccessMessage('');
 
     if (!isSrmistDomain) {
-      setErrorMessage(DOMAIN_ERROR);
+      setErrorMessage(activeTab === 'register' ? DOMAIN_ERROR : 'Enter a valid email address.');
       return;
     }
 
@@ -109,7 +114,7 @@ export function AuthDrawer({ isOpen, onClose, initialTab = 'signin', pendingRoom
     setSuccessMessage('');
 
     if (!isSrmistDomain) {
-      setErrorMessage(DOMAIN_ERROR);
+      setErrorMessage(activeTab === 'register' ? DOMAIN_ERROR : 'Enter a valid email address.');
       return;
     }
 
@@ -126,7 +131,7 @@ export function AuthDrawer({ isOpen, onClose, initialTab = 'signin', pendingRoom
           navigate(returnTo);
         } else if (pendingRoomPin) {
           navigate(`/arena/${pendingRoomPin}`);
-        } else if (data.user.role === 'super_admin' || data.user.email === 'quizsrm@gmail.com') {
+        } else if (data.user.role === 'super_admin') {
           navigate('/admin-console');
         } else {
           navigate('/dashboard');
@@ -146,7 +151,7 @@ export function AuthDrawer({ isOpen, onClose, initialTab = 'signin', pendingRoom
     setSuccessMessage('');
 
     if (!isSrmistDomain) {
-      setErrorMessage(DOMAIN_ERROR);
+      setErrorMessage(activeTab === 'register' ? DOMAIN_ERROR : 'Enter a valid email address.');
       return;
     }
     if (password !== confirmPassword) {

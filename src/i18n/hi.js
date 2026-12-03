@@ -11,6 +11,7 @@ export default {
   'shell.signIn': 'साइन इन',
   'shell.register': 'रजिस्टर करें',
   'shell.signOut': 'साइन आउट',
+  'shell.feedback': 'फ़ीडबैक भेजें',
   'shell.signedInAs': '{email} के रूप में साइन इन हैं',
   'shell.openMenu': 'मेनू खोलें',
   'shell.closeMenu': 'मेनू बंद करें',

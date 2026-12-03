@@ -90,15 +90,16 @@ test.describe('LevelNLearn SRMIST Campus Authentication Suite', () => {
     expect(parsed.token).toBeDefined();
   });
 
-  test('Super Admin account can access Super Admin Console', async ({ page }) => {
+  // Admins are seeded with `npm run seed:admin`; no password is committed to the repo.
+  test('Admin account can access the admin console', async ({ page }) => {
+    test.skip(!process.env.E2E_ADMIN_EMAIL || !process.env.E2E_ADMIN_PASSWORD, 'Set E2E_ADMIN_EMAIL and E2E_ADMIN_PASSWORD to run');
     await page.click('#nav-signin-btn');
     await page.waitForSelector('input[type="email"]');
 
-    await page.fill('input[type="email"]', 'quizsrm@gmail.com');
-    await page.fill('input[type="password"]', 'adminpass');
+    await page.fill('input[type="email"]', process.env.E2E_ADMIN_EMAIL);
+    await page.fill('input[type="password"]', process.env.E2E_ADMIN_PASSWORD);
     await page.click('button:has-text("Sign In & Continue")');
 
-    // Should navigate to admin console
     await page.waitForURL('**/admin-console');
     await expect(page.getByRole('heading', { level: 1, name: 'Admin console' })).toBeVisible();
     await expect(page.getByRole('heading', { name: 'Feedback inbox' })).toBeVisible();

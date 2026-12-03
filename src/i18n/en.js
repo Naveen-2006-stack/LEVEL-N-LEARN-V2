@@ -12,6 +12,7 @@ export default {
   'shell.signIn': 'Sign in',
   'shell.register': 'Register',
   'shell.signOut': 'Sign out',
+  'shell.feedback': 'Send feedback',
   'shell.signedInAs': 'Signed in as {email}',
   'shell.openMenu': 'Open menu',
   'shell.closeMenu': 'Close menu',

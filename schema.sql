@@ -199,20 +199,13 @@ GRANT ALL ON ALL SEQUENCES IN SCHEMA public TO service_role;
 
 -- -----------------------------------------------------------------------------
 -- 10. DEFAULT SEED ACCOUNTS (PBKDF2 SHA-512 with 100,000 iterations)
--- Super Admin, Host, and Student fixtures.
+-- Host and Student fixtures for LOCAL development only (known passwords:
+-- never load these into a deployed database). There is deliberately no admin
+-- seed: create or promote the admin with `npm run seed:admin`
+-- (ADMIN_EMAIL, ADMIN_PASSWORD), see scripts/seed-admin.js.
 -- -----------------------------------------------------------------------------
 INSERT INTO public.users (id, username, email, full_name, password_hash, salt, role, is_verified)
 VALUES
-    (
-        'a0000000-0000-0000-0000-000000000001'::uuid,
-        'quizsrm',
-        'quizsrm@gmail.com',
-        'SRMIST Super Admin',
-        'c341a79fc566f43a882ae9934ffd939af639cdb0a51a5be554726ffee491396b1c9aaa53993988dfc2b2d59897bcaf8fa67f252e726e04b80df37babc0d7876c',
-        '0349a86105011836a852e842211757d9',
-        'super_admin',
-        true
-    ),
     (
         'a0000000-0000-0000-0000-000000000002'::uuid,
         'hostuser',

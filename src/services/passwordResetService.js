@@ -125,13 +125,13 @@ export const passwordResetService = {
     }
 
     const cleanEmail = email.trim().toLowerCase();
-    const isSrmist = cleanEmail.endsWith('@srmist.edu.in');
-    const isSuperAdmin = cleanEmail === 'quizsrm@gmail.com';
-    const isTestDomain = cleanEmail.endsWith('@example.com');
-
-    if (!isSrmist && !isSuperAdmin && !isTestDomain) {
-      const err = new Error('Access Denied: Must be an official @srmist.edu.in campus email address.');
-      err.statusCode = 403;
+    const isCampus = cleanEmail.endsWith('@srmist.edu.in')
+      || (process.env.NODE_ENV !== 'production' && cleanEmail.endsWith('@example.com'));
+    // Shape check only; non-campus addresses are allowed through to the lookup
+    // below and get a reset only if that exact account is an admin.
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+      const err = new Error('Enter a valid email address.');
+      err.statusCode = 400;
       throw err;
     }
 
@@ -148,8 +148,14 @@ export const passwordResetService = {
       throw err;
     }
 
-    // Look up user
+    // Look up user. A non-campus address is only accepted for an admin account
+    // stored under that exact email (never via a NetID fallback).
     const user = await quizService.findUserByEmail(cleanEmail);
+    if (!isCampus && !(user?.role === 'super_admin' && user.email === cleanEmail)) {
+      const err = new Error('Access Denied: Must be an official @srmist.edu.in campus email address.');
+      err.statusCode = 403;
+      throw err;
+    }
 
     // Generic response string for anti-enumeration
     const genericResponse = {
@@ -336,8 +342,10 @@ export const passwordResetService = {
     }
 
     // Retrieve user profile
+    // The token was issued for one account: the email must still resolve to
+    // that same account, or the link is refused.
     const user = await quizService.findUserByEmail(record.email);
-    if (!user) {
+    if (!user || (record.userId && user.id !== record.userId)) {
       const err = new Error('User account associated with this reset request no longer exists.');
       err.statusCode = 404;
       throw err;

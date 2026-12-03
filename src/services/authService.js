@@ -6,14 +6,19 @@
  */
 
 const STORAGE_KEY = 'levelnlearn_srmist_user';
-const SUPER_ADMIN_EMAIL = 'quizsrm@gmail.com';
 const API_BASE = '/api/auth';
 
 export const authService = {
   isValidSrmistEmail(email) {
     if (typeof email !== 'string') return false;
     const cleanEmail = email.trim().toLowerCase();
-    return cleanEmail.endsWith('@srmist.edu.in') || cleanEmail === SUPER_ADMIN_EMAIL || cleanEmail.endsWith('@example.com');
+    return cleanEmail.endsWith('@srmist.edu.in') || cleanEmail.endsWith('@example.com');
+  },
+
+  /** Loose shape check for sign-in / reset: the server decides which accounts may sign in. */
+  isPlausibleEmail(email) {
+    if (typeof email !== 'string') return false;
+    return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim());
   },
 
   /**
@@ -39,14 +44,13 @@ export const authService = {
         return { data: null, error: { message: json.error || 'Invalid email or password.' } };
       }
 
-      const isSuperAdmin = json.data.email === SUPER_ADMIN_EMAIL || json.data.role === 'super_admin';
       const user = {
         id: json.data.id,
         email: json.data.email,
         aud: 'authenticated',
-        role: isSuperAdmin ? 'super_admin' : (json.data.role || 'user'),
+        role: json.data.role === 'super_admin' ? 'super_admin' : 'user',
         user_metadata: {
-          full_name: json.data.fullName || json.data.netId.toUpperCase(),
+          full_name: json.data.fullName || (json.data.netId || json.data.email.split('@')[0]).toUpperCase(),
           net_id: json.data.netId,
           campus_domain: json.data.campusDomain,
         },
@@ -178,8 +182,8 @@ export const authService = {
    */
   async requestPasswordReset(email, simulateFailure = false) {
     try {
-      if (!email || !this.isValidSrmistEmail(email)) {
-        return { data: null, error: { message: 'Must be an official @srmist.edu.in email address.' } };
+      if (!email || !this.isPlausibleEmail(email)) {
+        return { data: null, error: { message: 'Enter a valid email address.' } };
       }
 
       const res = await fetch(`${API_BASE}/forgot-password`, {

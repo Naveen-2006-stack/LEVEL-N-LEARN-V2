@@ -1,4 +1,5 @@
 import { verifyAuthToken } from '../utils/cryptoUtils.js';
+import { isAdminAccount } from '../utils/adminCheck.js';
 import { progressService } from '../services/progressService.js';
 
 const MIGRATION_PENDING = { success: false, error: 'This feature needs a database update', code: 'MIGRATION_PENDING' };
@@ -46,7 +47,7 @@ export const progressController = {
     const range = resolveSemester(request, reply);
     if (!range) return reply;
     // Only people who played or host in this course may see its leaderboard.
-    if (me.role !== 'super_admin') {
+    if (!(await isAdminAccount(me))) {
       const mine = await progressService.listCourses(me.userId);
       if (mine.migrationPending) return reply.code(503).send(MIGRATION_PENDING);
       const want = course.toLowerCase();

@@ -1,6 +1,7 @@
 import { verifyAuthToken } from '../utils/cryptoUtils.js';
 import { reportService } from '../services/reportService.js';
 import { canAccessQuiz } from '../services/quizAccess.js';
+import { isAdminAccount } from '../utils/adminCheck.js';
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -8,7 +9,7 @@ const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 async function maySeeKey(me, quizId) {
   if (!quizId || !UUID_RE.test(String(quizId))) return true; // demo / AI / fallback quizzes
   try {
-    return (await canAccessQuiz(me.userId, quizId, 'view', { isAdmin: me.role === 'super_admin' })).allowed;
+    return (await canAccessQuiz(me.userId, quizId, 'view', { isAdmin: await isAdminAccount(me) })).allowed;
   } catch { return false; }
 }
 

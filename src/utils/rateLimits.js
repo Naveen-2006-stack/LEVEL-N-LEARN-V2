@@ -78,6 +78,19 @@ export const rateLimits = {
     },
   },
 
+  admin: limit(envInt('RATE_LIMIT_ADMIN_MAX', 120)),
+
+  // Feedback: per signed-in account (token in the Authorization header, readable
+  // before the body is parsed), so one classroom NAT does not share a bucket.
+  feedback: {
+    ...limit(envInt('RATE_LIMIT_FEEDBACK_MAX', 5)),
+    keyGenerator(request) {
+      const header = request.headers?.authorization;
+      const decoded = header && header.startsWith('Bearer ') ? verifyAuthToken(header.slice(7)) : null;
+      return decoded?.userId ? `user:${decoded.userId}` : request.ip;
+    },
+  },
+
   generate: {
     ...limit(envInt('RATE_LIMIT_AI_MAX', 6)),
     // Key AI generation by authenticated user so one account cannot burn quota

@@ -18,6 +18,7 @@ export function cleanQuizTags(tags) {
 export const cleanCourse = (c) => (typeof c === 'string' && c.trim() ? c.trim().slice(0, 100) : null);
 import { createFallbackStore } from './fallbackStore.js';
 import { sanitizeImageUrl } from './imageUploadService.js';
+import { config } from '../config/env.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -66,28 +67,18 @@ if (!process.env.VERCEL) {
   importLegacyDiskCache('quizzes_cache.json', quizzesStore);
 }
 
-// Seed initial accounts in memory with deterministic salts matching persistent DB
-const defaultAdminHash = {
-  hash: 'c341a79fc566f43a882ae9934ffd939af639cdb0a51a5be554726ffee491396b1c9aaa53993988dfc2b2d59897bcaf8fa67f252e726e04b80df37babc0d7876c',
-  salt: '0349a86105011836a852e842211757d9',
-};
-usersStore.seed('quizsrm@gmail.com', {
-  id: 'usr_super_admin_001',
-  username: 'quizsrm',
-  email: 'quizsrm@gmail.com',
-  full_name: 'SRMIST Super Admin',
-  password_hash: defaultAdminHash.hash,
-  salt: defaultAdminHash.salt,
-  role: 'super_admin',
-  is_verified: true,
-  created_at: new Date().toISOString(),
-});
+// Local test accounts with well-known passwords (pass123 / password123) for the
+// e2e suites. They are never loaded in a deployed app. There is deliberately NO
+// admin seed: admins exist only in the database and are created or promoted
+// with `npm run seed:admin` (scripts/seed-admin.js).
+const SEED_TEST_ACCOUNTS = !(config.isProd || config.isVercel);
+const seedTestAccount = (key, value) => { if (SEED_TEST_ACCOUNTS) seedTestAccount(key, value); };
 
 const defaultStudentHash = {
   hash: '253b972f34108a3e72cee80af63484e82db33d66cebe79cd3034d4382495f5fb8295af16a689391f471b72dab9474874319a4252463bd0b11a6cf9778523bdc1',
   salt: '925ba020cce4949f709e8bb9eec94cdc',
 };
-usersStore.seed('student123@srmist.edu.in', {
+seedTestAccount('student123@srmist.edu.in', {
   id: 'usr_student_001',
   username: 'student123',
   email: 'student123@srmist.edu.in',
@@ -103,7 +94,7 @@ const defaultScholarHash = {
   hash: '886bc487e57e6f7ace9a0f31831deb18756a84aabdc1112e3e6743dc309b3f75f2f5cb0217a4b98c08a96635c3ad743e5927d3bd7fe48e96deaf10acc7fb9a90',
   salt: '71d567212bc299f1ef5583e04d332770',
 };
-usersStore.seed('scholar@srmist.edu.in', {
+seedTestAccount('scholar@srmist.edu.in', {
   id: 'usr_student_002',
   username: 'scholar',
   email: 'scholar@srmist.edu.in',
@@ -116,7 +107,7 @@ usersStore.seed('scholar@srmist.edu.in', {
 });
 
 const defaultHostHash = hashPassword('password123', 'a1b2c3d4e5f60718293a4b5c6d7e8f90');
-usersStore.seed('hostuser@srmist.edu.in', {
+seedTestAccount('hostuser@srmist.edu.in', {
   id: 'usr_host_001',
   username: 'hostuser',
   email: 'hostuser@srmist.edu.in',
@@ -140,7 +131,7 @@ const testFixtureEmails = [
 
 for (const tfEmail of testFixtureEmails) {
   const username = tfEmail.split('@')[0];
-  usersStore.seed(tfEmail, {
+  seedTestAccount(tfEmail, {
     id: `usr_${username}`,
     username,
     email: tfEmail,
@@ -161,6 +152,12 @@ export const quizService = {
     if (!email) return null;
     const cleanEmail = email.trim().toLowerCase();
     const netId = cleanEmail.split('@')[0];
+    // Legacy rows were created with only a username (the SRM NetID). Matching by
+    // NetID is only safe for @srmist.edu.in addresses (NetID == mailbox), only for
+    // rows that have no email yet, and never for admin rows. Otherwise
+    // "quizsrm@srmist.edu.in" resolved to the admin account (username "quizsrm")
+    // and a password reset mailed that account's reset link to the requester.
+    const canMatchNetId = cleanEmail.endsWith('@srmist.edu.in');
 
     try {
       // 1. Prioritize exact email match with credentialed rows first
@@ -173,11 +170,13 @@ export const quizService = {
         .maybeSingle();
 
       // 2. If no match by email, check by netId/username with credentialed rows prioritized
-      if (!data && !error) {
+      if (!data && !error && canMatchNetId) {
         const netIdQuery = await supabase
           .from('users')
           .select('*')
           .eq('username', netId)
+          .is('email', null)
+          .neq('role', 'super_admin')
           .order('password_hash', { nullsFirst: false })
           .limit(1)
           .maybeSingle();
@@ -186,13 +185,9 @@ export const quizService = {
       }
 
       if (!error && data) {
-        // Opportunistically fill in email if user only had username previously
-        if (!data.email) {
-          try {
-            await supabase.from('users').update({ email: cleanEmail }).eq('id', data.id);
-          } catch (updateErr) {}
-          data.email = cleanEmail;
-        }
+        // A lookup never writes: legacy username-only rows get their email
+        // when the owner registers or resets their password.
+        if (!data.email) data = { ...data, email: cleanEmail };
 
         const memCred = !data.password_hash ? await usersStore.get(cleanEmail) : undefined;
         if (memCred) {
@@ -205,8 +200,8 @@ export const quizService = {
       // Supabase query failed, fallback to memory
     }
 
-    const mem = (await usersStore.get(cleanEmail)) || (await usersStore.get(netId));
-    if (!mem) return null;
+    const mem = (await usersStore.get(cleanEmail)) || (canMatchNetId ? await usersStore.get(netId) : undefined);
+    if (!mem || (mem.email && mem.email !== cleanEmail)) return null;
 
     try {
       const { data: upserted, error: upsertErr } = await supabase
@@ -217,7 +212,7 @@ export const quizService = {
           full_name: mem.full_name,
           password_hash: mem.password_hash,
           salt: mem.salt,
-          role: mem.role,
+          role: 'user', // a fallback record can never create an admin
           is_verified: mem.is_verified !== false,
         }], { onConflict: 'username' })
         .select()
@@ -276,8 +271,9 @@ export const quizService = {
 
     const cleanEmail = email.trim().toLowerCase();
     const username = cleanEmail.split('@')[0];
-    const isSuperAdmin = cleanEmail === 'quizsrm@gmail.com';
-    const assignedRole = isSuperAdmin ? 'super_admin' : role;
+    // Roles are never granted by email address: self-registration (including
+    // claiming a provisional row) always yields a plain 'user'.
+    const assignedRole = 'user';
 
     // Check if user identity already exists by email or username (handled in single roundtrip)
     const existing = await this.findUserByEmail(cleanEmail);
@@ -404,7 +400,6 @@ export const quizService = {
     }
 
     const userId = crypto.randomUUID();
-    const isSuperAdmin = email === 'quizsrm@gmail.com';
     const guestUser = {
       id: userId,
       username,
@@ -412,7 +407,7 @@ export const quizService = {
       full_name: username,
       password_hash: null,
       salt: null,
-      role: isSuperAdmin ? 'super_admin' : 'user',
+      role: 'user',
       is_verified: true,
     };
 

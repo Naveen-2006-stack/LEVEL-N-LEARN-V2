@@ -2,6 +2,7 @@ import { verifyAuthToken } from '../utils/cryptoUtils.js';
 import { canAccessQuiz, quizShares } from '../services/quizAccess.js';
 import { searchQuestionBank, duplicateQuiz } from '../services/questionBankService.js';
 import { isMissingSchemaError } from '../services/quizService.js';
+import { isAdminAccount } from '../utils/adminCheck.js';
 
 /** Verified caller identity (Bearer header, body token or query token). Never trusts client-supplied ids. */
 function identity(request) {
@@ -40,7 +41,7 @@ export const bankController = {
     if (!me?.userId) return fail(reply, 401, 'Sign in to duplicate a quiz');
     try {
       const { id } = request.params;
-      const access = await canAccessQuiz(me.userId, id, 'duplicate', { isAdmin: me.role === 'super_admin' });
+      const access = await canAccessQuiz(me.userId, id, 'duplicate', { isAdmin: await isAdminAccount(me) });
       if (!access.exists) return fail(reply, 404, 'Quiz not found');
       if (!access.allowed) return fail(reply, 403, 'You do not have permission to duplicate this quiz');
       const copy = await duplicateQuiz(id, me.userId);
@@ -55,7 +56,7 @@ export const bankController = {
     const me = identity(request);
     if (!me?.userId) return fail(reply, 401, 'Sign in to manage sharing');
     try {
-      const access = await canAccessQuiz(me.userId, request.params.id, 'owner', { isAdmin: me.role === 'super_admin' });
+      const access = await canAccessQuiz(me.userId, request.params.id, 'owner', { isAdmin: await isAdminAccount(me) });
       if (!access.exists) return fail(reply, 404, 'Quiz not found');
       if (!access.allowed) return fail(reply, 403, 'Only the quiz owner can manage sharing');
       const shares = await quizShares.list(request.params.id);
@@ -71,7 +72,7 @@ export const bankController = {
     if (!me?.userId) return fail(reply, 401, 'Sign in to manage sharing');
     try {
       const { id } = request.params;
-      const access = await canAccessQuiz(me.userId, id, 'owner', { isAdmin: me.role === 'super_admin' });
+      const access = await canAccessQuiz(me.userId, id, 'owner', { isAdmin: await isAdminAccount(me) });
       if (!access.exists) return fail(reply, 404, 'Quiz not found');
       if (!access.allowed) return fail(reply, 403, 'Only the quiz owner can manage sharing');
       const { email, role } = request.body || {};
@@ -88,7 +89,7 @@ export const bankController = {
     if (!me?.userId) return fail(reply, 401, 'Sign in to manage sharing');
     try {
       const { id, userId } = request.params;
-      const access = await canAccessQuiz(me.userId, id, 'owner', { isAdmin: me.role === 'super_admin' });
+      const access = await canAccessQuiz(me.userId, id, 'owner', { isAdmin: await isAdminAccount(me) });
       if (!access.exists) return fail(reply, 404, 'Quiz not found');
       if (!access.allowed) return fail(reply, 403, 'Only the quiz owner can manage sharing');
       await quizShares.remove(id, userId);

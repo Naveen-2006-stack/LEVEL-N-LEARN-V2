@@ -11,6 +11,7 @@ export default {
   'shell.signIn': 'உள்நுழை',
   'shell.register': 'பதிவு செய்',
   'shell.signOut': 'வெளியேறு',
+  'shell.feedback': 'கருத்து அனுப்பு',
   'shell.signedInAs': '{email} ஆக உள்நுழைந்துள்ளீர்கள்',
   'shell.openMenu': 'மெனுவைத் திற',
   'shell.closeMenu': 'மெனுவை மூடு',

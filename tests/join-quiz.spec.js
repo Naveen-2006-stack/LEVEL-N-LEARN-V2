@@ -55,7 +55,7 @@ test.describe('LevelNLearn Join Quiz & PIN Validation Suite', () => {
     // Random PIN: rooms persist in the backend between runs, so a fixed PIN would collide (409).
     const roomPin = String(100000 + Math.floor(Math.random() * 899999));
     const loginRes = await request.post('http://localhost:4000/api/auth/srmist-login', {
-      data: { email: 'quizsrm@gmail.com', password: 'adminpass' },
+      data: { email: 'scholar@srmist.edu.in', password: 'pass123' },
     });
     const login = await loginRes.json();
     const sessionRes = await request.post('http://localhost:4000/api/sessions', {
@@ -93,7 +93,7 @@ test.describe('LevelNLearn Join Quiz & PIN Validation Suite', () => {
   test('Landing Page Quick Join validates PIN with backend before routing', async ({ page, request }) => {
     // Spin up active room (requires a verified host session token)
     const loginRes = await request.post('http://localhost:4000/api/auth/srmist-login', {
-      data: { email: 'quizsrm@gmail.com', password: 'adminpass' },
+      data: { email: 'scholar@srmist.edu.in', password: 'pass123' },
     });
     const login = await loginRes.json();
     await request.post('http://localhost:4000/api/sessions', {

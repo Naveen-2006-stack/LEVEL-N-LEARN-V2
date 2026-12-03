@@ -1,7 +1,8 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { useNavigate, useLocation } from 'react-router-dom';
-import { LogOut, Menu, X, LayoutDashboard, ShieldAlert, ChevronDown, Trophy } from 'lucide-react';
+import { LogOut, Menu, X, LayoutDashboard, ShieldAlert, ChevronDown, Trophy, MessageSquarePlus } from 'lucide-react';
 import authService from '../../services/authService.js';
+import FeedbackDialog from './FeedbackDialog.jsx';
 import ConnectionIndicator from './ConnectionIndicator.jsx';
 import { Avatar, Logo } from './UIComponents.jsx';
 import PrefsControls from './PrefsControls.jsx';
@@ -19,10 +20,11 @@ export function AppShell({ children, connectionStatus = 'CONNECTED', onOpenAuth 
   const currentUser = authService.getCurrentUser();
   const [menuOpen, setMenuOpen] = useState(false);
   const [accountOpen, setAccountOpen] = useState(false);
+  const [feedbackOpen, setFeedbackOpen] = useState(false);
   const menuBtn = useRef(null);
   const accountRef = useRef(null);
 
-  const isSuperAdmin = currentUser?.email === 'quizsrm@gmail.com' || currentUser?.role === 'super_admin';
+  const isSuperAdmin = currentUser?.role === 'super_admin';
 
   useEffect(() => { setMenuOpen(false); setAccountOpen(false); }, [location.pathname]);
 
@@ -49,6 +51,7 @@ export function AppShell({ children, connectionStatus = 'CONNECTED', onOpenAuth 
   };
   const go = (path) => { setMenuOpen(false); setAccountOpen(false); navigate(path); };
   const auth = (mode) => { setMenuOpen(false); if (onOpenAuth) onOpenAuth(mode); };
+  const openFeedback = () => { setMenuOpen(false); setAccountOpen(false); setFeedbackOpen(true); };
   const current = (p) => (location.pathname === p ? 'page' : undefined);
 
   return (
@@ -106,6 +109,7 @@ export function AppShell({ children, connectionStatus = 'CONNECTED', onOpenAuth 
                   <div className="account-menu" role="menu">
                     <div className="menu-email">{t('shell.signedInAs', { email: currentUser.email })}</div>
                     <button type="button" role="menuitem" className="menu-item" onClick={() => go('/dashboard')}><LayoutDashboard aria-hidden="true" /> {t('shell.dashboard')}</button>
+                    <button type="button" role="menuitem" className="menu-item" onClick={openFeedback}><MessageSquarePlus aria-hidden="true" /> {t('shell.feedback')}</button>
                     <button type="button" role="menuitem" className="menu-item is-danger" onClick={handleLogout}><LogOut aria-hidden="true" /> {t('shell.signOut')}</button>
                   </div>
                 )}
@@ -140,6 +144,7 @@ export function AppShell({ children, connectionStatus = 'CONNECTED', onOpenAuth 
                 <button type="button" className="menu-item" onClick={() => go('/dashboard')}><LayoutDashboard aria-hidden="true" /> {t('shell.dashboard')}</button>
                 <button type="button" className="menu-item" onClick={() => go('/progress')}><Trophy aria-hidden="true" /> {t('shell.progress')}</button>
                 {isSuperAdmin && <button type="button" className="menu-item" onClick={() => go('/admin-console')}><ShieldAlert aria-hidden="true" /> {t('shell.admin')}</button>}
+                <button type="button" className="menu-item" onClick={openFeedback}><MessageSquarePlus aria-hidden="true" /> {t('shell.feedback')}</button>
                 <button type="button" className="menu-item is-danger" onClick={handleLogout}><LogOut aria-hidden="true" /> {t('shell.signOut')}</button>
               </>
             ) : (
@@ -151,6 +156,8 @@ export function AppShell({ children, connectionStatus = 'CONNECTED', onOpenAuth 
           </div>
         )}
       </header>
+
+      {currentUser && <FeedbackDialog open={feedbackOpen} onClose={() => setFeedbackOpen(false)} />}
 
       <main id="main" className="app-main" tabIndex={-1}>{children}</main>
 
