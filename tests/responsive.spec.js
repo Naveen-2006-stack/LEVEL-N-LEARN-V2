@@ -20,27 +20,26 @@ test.describe('LevelNLearn Responsive Viewport Matrix Audit', () => {
       expect(scrollWidth).toBeLessThanOrEqual(clientWidth + 2); // 2px tolerance for subpixel rendering
 
       // Verify headline is visible
-      await expect(page.locator('text=Learn. Quiz.')).toBeVisible();
+      await expect(page.getByRole('heading', { level: 1, name: /Join a quiz with a PIN/ })).toBeVisible();
 
       // Verify Room PIN input is visible and usable
-      const pinInput = page.locator('input[placeholder="ENTER 6-DIGIT PIN"]');
-      await expect(pinInput).toBeVisible();
+      await expect(page.locator('.pin-box')).toHaveCount(6);
+      await expect(page.locator('.pin-box').first()).toBeVisible();
     });
 
     test(`Renders Dashboard cleanly at ${vp.name}`, async ({ page }) => {
       await page.setViewportSize({ width: vp.width, height: vp.height });
-      await page.goto('/');
-
-      // Sign in
-      await page.click('button:has-text("Sign In")');
-      await page.fill('input[type="email"]', 'responsiveuser@srmist.edu.in');
-      await page.fill('input[type="password"]', 'pass123');
-      await page.click('button:has-text("Sign In & Continue")');
-      await page.waitForURL('**/dashboard');
+      await page.addInitScript(() => {
+        localStorage.setItem('levelnlearn_srmist_user', JSON.stringify({
+          id: 'u1', email: 'responsiveuser@srmist.edu.in', name: 'Responsive User', role: 'host',
+          token: btoa(JSON.stringify({ exp: Date.now() + 3600000 })) + '.sig',
+        }));
+      });
+      await page.goto('/dashboard');
 
       // Verify dashboard elements
-      await expect(page.locator('text=Multi-LLM Quiz Studio')).toBeVisible();
-      await expect(page.locator('text=Campus Quiz Bank')).toBeVisible();
+      await expect(page.getByRole('heading', { name: 'Join a quiz' })).toBeVisible();
+      await expect(page.getByRole('heading', { name: 'Quiz library' })).toBeVisible();
 
       // Check no horizontal scroll overflow
       const scrollWidth = await page.evaluate(() => document.documentElement.scrollWidth);

@@ -1,8 +1,9 @@
 import crypto from 'crypto';
 import { redis } from '../config/redis.js';
 import { supabase } from '../config/supabase.js';
-import { quizService } from './quizService.js';
-import { signAuthToken, verifyAuthToken } from '../utils/cryptoUtils.js';
+import { quizService, normalizeTimeLimit } from './quizService.js';
+import { signAuthToken, verifyAuthToken, hmacSeed } from '../utils/cryptoUtils.js';
+import { decodeQuestionRow, stripAnswerKey, orderingPermutation, mapShownToOriginal, isAnswerCorrect, isAnswerShapeValid, describeCorrectAnswer } from '../shared/questionTypes.js';
 
 // Resilient in-memory session registry for zero-downtime offline/test execution
 export const inMemorySessions = new Map();
@@ -28,7 +29,26 @@ function verifyPlayerToken(token, roomPin) {
   return decoded;
 }
 
+// Latency allowance on top of a question's time limit before the server
+// rejects an answer as late.
+const LATENCY_GRACE_MS = 3000;
+
 export const gameEngineService = {
+  /**
+   * Round length in ms for question `index` of a room, from the cached
+   * questions' time_limit_seconds (default 20s when unknown).
+   */
+  async _questionWindowMs(roomPin, index) {
+    try {
+      const qStr = await redis.get(`room:${roomPin}:questions`);
+      if (qStr) {
+        const q = JSON.parse(qStr)[index];
+        if (q) return normalizeTimeLimit(q.time_limit_seconds) * 1000;
+      }
+    } catch { /* fall through to default */ }
+    return normalizeTimeLimit(undefined) * 1000;
+  },
+
   /**
    * Generates a unique 6-digit room PIN.
    */
@@ -319,12 +339,19 @@ export const gameEngineService = {
     try {
       const qStr = await redis.get(`room:${roomPin}:questions`);
       if (qStr) {
-        questions = JSON.parse(qStr).map(q => ({
-          id: q.id,
-          question_text: q.question_text,
-          options: q.options,
-          difficulty_tier: q.difficulty_tier,
-          image_url: q.image_url || null,
+        // stripAnswerKey removes correct_option / correct_options / accepted_answers; ordering options are
+        // served already shuffled with a server-secret permutation.
+        questions = await Promise.all(JSON.parse(qStr).map(async (q, qi) => {
+          const d = stripAnswerKey(decodeQuestionRow(q), { seed: await this._orderingSeed(roomPin, qi) });
+          return {
+            id: d.id,
+            question_text: d.question_text,
+            options: d.options,
+            difficulty_tier: d.difficulty_tier,
+            image_url: d.image_url || null,
+            question_type: d.question_type,
+            time_limit_seconds: normalizeTimeLimit(q.time_limit_seconds),
+          };
         }));
       }
     } catch (e) {}
@@ -340,8 +367,56 @@ export const gameEngineService = {
         currentQuestionIndex: parseInt(meta.current_question || '0', 10),
         hostId: meta.host_id,
         questions,
+        // Server-computed time left on the live question, so a player who
+        // (re)joins mid-round sees the real countdown, not a fresh one.
+        remainingMs: await this._remainingMs(roomPin, meta),
+        sound: meta.sound === '1',
       }
     };
+  },
+
+  async _remainingMs(roomPin, meta) {
+    if (!meta || meta.status !== 'active') return null;
+    const startedAt = parseInt(meta.question_started_at || '0', 10);
+    if (!startedAt) return null;
+    const idx = parseInt(meta.current_question || '0', 10);
+    const windowMs = await this._questionWindowMs(roomPin, idx);
+    return Math.max(0, windowMs - (Date.now() - startedAt));
+  },
+
+  /**
+   * Host-only: toggle "Sound for everyone" (room setting, stored in meta so late joiners get it).
+   */
+  async setRoomSound(roomPin, hostId, enabled) {
+    const metaKey = `room:${roomPin}:meta`;
+    const meta = await redis.hgetall(metaKey);
+    if (!meta || meta.host_id !== hostId) {
+      throw new Error('Unauthorized or invalid room');
+    }
+    await redis.hset(metaKey, 'sound', enabled ? '1' : '0');
+    return { sound: !!enabled };
+  },
+
+  /**
+   * Host-only live stats for the current question: AGGREGATE per-option counts only
+   * (never who picked what). Counts are bumped in processAnswerSubmission.
+   */
+  async getHostStats(roomPin, hostId) {
+    const meta = await redis.hgetall(`room:${roomPin}:meta`);
+    if (!meta || meta.host_id !== hostId) {
+      throw new Error('Unauthorized or invalid room');
+    }
+    const questionIndex = parseInt(meta.current_question || '0', 10);
+    const raw = await redis.hgetall(`room:${roomPin}:optcounts:${questionIndex}`) || {};
+    let optionCount = 0;
+    try {
+      const qStr = await redis.get(`room:${roomPin}:questions`);
+      if (qStr) optionCount = (JSON.parse(qStr)[questionIndex]?.options || []).length;
+    } catch { /* unknown */ }
+    if (!optionCount) optionCount = Math.max(0, ...Object.keys(raw).map((k) => parseInt(k, 10) + 1));
+    const counts = Array.from({ length: optionCount },(_, i) => parseInt(raw[i] || '0', 10));
+    const totalPlayers = await redis.hlen(`room:${roomPin}:players`);
+    return { questionIndex, counts, answered: counts.reduce((a, b) => a + b, 0), totalPlayers };
   },
 
   /**
@@ -373,7 +448,8 @@ export const gameEngineService = {
       inMemorySessions.set(roomPin, { ...inMemorySessions.get(roomPin), status: 'active', current_question: '0' });
     }
 
-    return { status: 'active', currentQuestionIndex: 0 };
+    const timeLimitSeconds = (await this._questionWindowMs(roomPin, 0)) / 1000;
+    return { status: 'active', currentQuestionIndex: 0, timeLimitSeconds };
   },
 
   /**
@@ -409,9 +485,10 @@ export const gameEngineService = {
     });
 
     // Clear the answers set for the next question to allow new submissions
-    await redis.del(`room:${roomPin}:answered:${currentIndex}`);
+    await redis.del(`room:${roomPin}:answered:${currentIndex}`, `room:${roomPin}:optcounts:${currentIndex}`);
 
-    return { status: 'active', currentQuestionIndex: currentIndex };
+    const timeLimitSeconds = (await this._questionWindowMs(roomPin, currentIndex)) / 1000;
+    return { status: 'active', currentQuestionIndex: currentIndex, timeLimitSeconds };
   },
   /**
    * Anti-Cheat Engine: Records player violation breach in Redis.
@@ -463,7 +540,31 @@ export const gameEngineService = {
     } catch { return null; }
   },
 
-  async processAnswerSubmission(roomPin, { playerToken, questionIndex, selectedOption, responseTimeMs }) {
+  /** Server-secret seed for this room's ordering shuffle of question `qIndex` (salted per room so a reused PIN reshuffles). */
+  async _orderingSeed(roomPin, qIndex) {
+    // hsetnx keeps concurrent callers on one salt.
+    await redis.hsetnx(`room:${roomPin}:meta`, 'perm_salt', crypto.randomBytes(12).toString('hex'));
+    const salt = await redis.hget(`room:${roomPin}:meta`, 'perm_salt');
+    return hmacSeed('ordering', roomPin, salt, qIndex);
+  },
+
+  /** Full reveal payload for a question (call only after the player has answered). */
+  async _getReveal(roomPin, qIndex) {
+    try {
+      const qStr = await redis.get(`room:${roomPin}:questions`);
+      const raw = qStr ? JSON.parse(qStr)[qIndex] : null;
+      if (!raw) return { correctOption: null, correctOptions: null, correctAnswerText: null };
+      const q = decodeQuestionRow(raw);
+      const isIndexType = q.question_type !== 'type_answer' && q.question_type !== 'ordering';
+      return {
+        correctOption: Number(q.correct_option),
+        correctOptions: isIndexType && Array.isArray(q.correct_options) ? q.correct_options : null,
+        correctAnswerText: describeCorrectAnswer(q),
+      };
+    } catch { return { correctOption: null, correctOptions: null, correctAnswerText: null }; }
+  },
+
+  async processAnswerSubmission(roomPin, { playerToken, questionIndex, selectedOption, answer, responseTimeMs }) {
     // 0. Identity comes ONLY from the signed player join token -- never from
     // a client-supplied playerId. This is what makes impersonation via a
     // known/guessed playerId (e.g. from the shared leaderboard) impossible:
@@ -504,8 +605,7 @@ export const gameEngineService = {
     // Time-up: the server owns the clock. Anything later than the question window
     // (+ grace for network latency) is rejected, and the claimed response time can
     // never be lower than what the server itself observed.
-    const QUESTION_WINDOW_MS = 20000;
-    const LATENCY_GRACE_MS = 3000;
+    const QUESTION_WINDOW_MS = await this._questionWindowMs(roomPin, qIndex);
     const startedAt = parseInt(meta.question_started_at || '0', 10);
     const serverElapsedMs = startedAt > 0 ? Math.max(0, Date.now() - startedAt) : null;
     if (serverElapsedMs !== null && serverElapsedMs > QUESTION_WINDOW_MS + LATENCY_GRACE_MS) {
@@ -531,26 +631,45 @@ export const gameEngineService = {
         ignored: true,
         duplicate: true,
         correctOption: await this._getCorrectOption(roomPin, qIndex),
+        ...(await this._getReveal(roomPin, qIndex)),
       };
     }
 
     // 2. Server-side validation of correct answer
     let isCorrect = false;
     let actualCorrectOption = null;
+    let revealCorrectOptions = null;
+    let correctAnswerText = null;
     try {
       const qStr = await redis.get(`room:${roomPin}:questions`);
       if (qStr) {
         const questions = JSON.parse(qStr);
-        const q = questions[parseInt(questionIndex, 10)];
-        if (q) {
+        const raw = questions[parseInt(questionIndex, 10)];
+        if (raw) {
+          const q = decodeQuestionRow(raw);
           actualCorrectOption = Number(q.correct_option);
-          // selectedOption -1 / null / undefined means "no answer" (timeout): always wrong.
-          const hasAnswer = selectedOption !== null && selectedOption !== undefined && Number(selectedOption) >= 0;
-          isCorrect = hasAnswer && Number(selectedOption) === actualCorrectOption;
+          revealCorrectOptions = q.question_type !== 'type_answer' && q.question_type !== 'ordering' && Array.isArray(q.correct_options) ? q.correct_options : null;
+          correctAnswerText = describeCorrectAnswer(q);
+          // `answer` (any shape) wins; legacy clients send selectedOption. -1 / null means "no answer" (timeout).
+          let submitted = answer !== undefined ? answer : selectedOption;
+          if (q.question_type === 'ordering' && Array.isArray(submitted)) {
+            // Players answer with indexes into the shuffled options they were shown.
+            const perm = orderingPermutation(await this._orderingSeed(roomPin, qIndex), q.options.length);
+            submitted = mapShownToOriginal(perm, submitted) ?? [-1];
+          }
+          const hasAnswer = submitted !== null && submitted !== undefined && submitted !== -1 && submitted !== '';
+          isCorrect = hasAnswer && isAnswerShapeValid(q, submitted) && isAnswerCorrect(q, submitted);
         }
       }
     } catch (e) {
       console.warn(`[Game Engine] Failed to validate answer server-side:`, e.message);
+    }
+
+    // Aggregate per-option count for the host's projector view (no player identity stored).
+    const rawChoice = answer !== undefined ? answer : selectedOption;
+    const choice = Array.isArray(rawChoice) ? (rawChoice.length === 1 ? rawChoice[0] : null) : rawChoice;
+    if (typeof choice !== 'string' && choice !== null && choice !== undefined && Number.isInteger(Number(choice)) && Number(choice) >= 0 && Number(choice) < 10) {
+      try { await redis.hincrby(`room:${roomPin}:optcounts:${qIndex}`, String(Number(choice)), 1); } catch { /* best effort */ }
     }
 
     // Server-clamped response time: never trust the client's raw value, which can
@@ -584,8 +703,8 @@ export const gameEngineService = {
         isStreakActive = true;
       }
 
-      // Base points calculation: 1000 max base points scaled by response speed (within 20s)
-      const speedBonus = Math.max(0, 20000 - safeResponseTimeMs) / 20;
+      // Base points: 500 + up to 1000 speed bonus, scaled to this question's time limit
+      const speedBonus = (1000 * Math.max(0, QUESTION_WINDOW_MS - safeResponseTimeMs)) / QUESTION_WINDOW_MS;
       const basePoints = Math.round(500 + speedBonus);
       pointsAwarded = Math.round(basePoints * scoreMultiplier);
 
@@ -612,6 +731,8 @@ export const gameEngineService = {
       isCorrect,
       selectedOption,
       correctOption: actualCorrectOption,
+      correctOptions: revealCorrectOptions,
+      correctAnswerText,
       pointsAwarded,
       newTotalScore: currentScore,
       currentStreak,
@@ -743,7 +864,7 @@ export const gameEngineService = {
     
     // Clean up all question-answer sets (assuming max 50 questions as an arbitrary limit for cleanup)
     for (let i = 0; i < 50; i++) {
-      keysToDelete.push(`room:${roomPin}:answered:${i}`);
+      keysToDelete.push(`room:${roomPin}:answered:${i}`, `room:${roomPin}:optcounts:${i}`);
     }
 
     for (const p of leaderboard) {

@@ -98,3 +98,8 @@ export function verifyAuthToken(token) {
     return null;
   }
 }
+
+/** HMAC-SHA256 hex of the given parts under the server secret. Used to derive unguessable per-round shuffle seeds. */
+export function hmacSeed(...parts) {
+  return crypto.createHmac('sha256', SECRET).update(parts.join(':')).digest('hex');
+}

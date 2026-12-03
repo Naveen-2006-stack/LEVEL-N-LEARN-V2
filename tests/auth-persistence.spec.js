@@ -40,7 +40,7 @@ test.describe('PLAYWRIGHT AGENT A — Account Persistence & Multi-Context Lifecy
     await page1.click('button:has-text("Create Campus Account")');
 
     // Confirm registration succeeded
-    await expect(page1.locator('text=Campus account created!')).toBeVisible({ timeout: 10000 });
+    await expect(page1.locator('text=Campus account created')).toBeVisible({ timeout: 10000 });
 
     // Strict decoupling check: registration must NOT automatically log in
     expect(page1.url()).not.toContain('/dashboard');
@@ -65,7 +65,7 @@ test.describe('PLAYWRIGHT AGENT A — Account Persistence & Multi-Context Lifecy
 
     // Should successfully navigate to dashboard
     await page2.waitForURL('**/dashboard', { timeout: 10000 });
-    await expect(page2.locator('text=Welcome back')).toBeVisible();
+    await expect(page2.getByRole('heading', { name: /Welcome back/ })).toBeVisible();
 
     // Verify session token is present in localStorage
     const storedUser = await page2.evaluate(() => {
@@ -77,7 +77,8 @@ test.describe('PLAYWRIGHT AGENT A — Account Persistence & Multi-Context Lifecy
     expect(storedUser.token).toBeDefined();
 
     // Logout and log in again
-    await page2.locator('button:has-text("Sign Out")').first().click();
+    await page2.locator('.account-trigger').click();
+    await page2.getByRole('menuitem', { name: 'Sign out' }).click();
     await page2.waitForURL('**/');
 
     const storedAfterLogout = await page2.evaluate(() => localStorage.getItem('levelnlearn_srmist_user'));
@@ -90,7 +91,7 @@ test.describe('PLAYWRIGHT AGENT A — Account Persistence & Multi-Context Lifecy
     await page2.click('button:has-text("Sign In & Continue")');
 
     await page2.waitForURL('**/dashboard', { timeout: 10000 });
-    await expect(page2.locator('text=Welcome back')).toBeVisible();
+    await expect(page2.getByRole('heading', { name: /Welcome back/ })).toBeVisible();
 
     await context2.close();
   });
@@ -104,11 +105,11 @@ test.describe('PLAYWRIGHT AGENT A — Account Persistence & Multi-Context Lifecy
     await page.click('button:has-text("Sign In & Continue")');
 
     await page.waitForURL('**/dashboard');
-    await expect(page.locator('text=Welcome back')).toBeVisible();
+    await expect(page.getByRole('heading', { name: /Welcome back/ })).toBeVisible();
 
     // Refresh page
     await page.reload();
-    await expect(page.locator('text=Welcome back')).toBeVisible();
+    await expect(page.getByRole('heading', { name: /Welcome back/ })).toBeVisible();
     expect(page.url()).toContain('/dashboard');
   });
 });

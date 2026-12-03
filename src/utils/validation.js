@@ -16,7 +16,7 @@ const question = z
   .object({
     id: optStr(100),
     question_text: str(1000),
-    options: z.array(str(500)).max(10),
+    options: z.array(str(500)).max(10).optional(), // optional: type_answer questions carry accepted_answers instead
     correct_option: z.union([z.number().int().min(0).max(9), z.string().max(3)]).optional(),
     difficulty_tier: optStr(20),
     image_url: optStr(2048),
@@ -25,6 +25,14 @@ const question = z
   .passthrough();
 
 const questions = z.array(question).max(100);
+
+// AI-from-file fields (shared by quiz + single-question generation).
+const aiSourceFields = {
+  sourceText: optStr(15000),
+  sourceName: optStr(200),
+  difficulty: z.enum(['easy', 'medium', 'hard', 'mixed']).optional(),
+  bloomLevel: z.enum(['remember', 'understand', 'apply', 'analyze', 'evaluate', 'create']).optional(),
+};
 
 const idParam = z.object({ id: str(128).min(1) });
 
@@ -65,6 +73,16 @@ export const schemas = {
       topic: optStr(300),
       numQuestions: z.coerce.number().int().min(1).max(20).optional(),
       token: optStr(2048),
+      ...aiSourceFields,
+    }),
+  },
+  generateQuestion: {
+    body: z.object({
+      topic: optStr(300),
+      token: optStr(2048),
+      avoid: z.array(str(1000)).max(50).optional(),
+      existing: z.object({ question_text: optStr(1000) }).passthrough().optional().nullable(),
+      ...aiSourceFields,
     }),
   },
 
@@ -102,6 +120,13 @@ export const schemas = {
     body: z.object({
       roomPin: z.unknown().optional(),
       actionType: optStr(40),
+      token: optStr(2048),
+      value: z.boolean().optional(),
+    }),
+  },
+  hostStats: {
+    body: z.object({
+      roomPin: z.unknown().optional(),
       token: optStr(2048),
     }),
   },

@@ -30,8 +30,8 @@ test.describe('LEVELNLEARN V2 — FORGOT PASSWORD & RESET PASSWORD MASTER AUDIT'
       await page.goto(BASE_URL);
 
       // Open Auth Drawer via Landing Page "Sign In" button
-      await page.click('button:has-text("Sign In")');
-      await expect(page.locator('text=SRMIST Campus Gateway')).toBeVisible();
+      await page.click('#nav-signin-btn');
+      await expect(page.getByRole('dialog')).toBeVisible();
 
       // Ensure Sign In tab is active
       const passwordInput = page.locator('input[type="password"]');
@@ -40,12 +40,14 @@ test.describe('LEVELNLEARN V2 — FORGOT PASSWORD & RESET PASSWORD MASTER AUDIT'
       // Check Forgot Password link presence & styling
       const forgotLink = page.locator('#forgot-password-link');
       await expect(forgotLink).toBeVisible();
-      await expect(forgotLink).toHaveText('Forgot Password?');
+      await expect(forgotLink).toHaveText('Forgot password?');
 
-      // Verify color matches purple/lavender design spec
-      const color = await forgotLink.evaluate((el) => window.getComputedStyle(el).color);
-      // rgb(192, 132, 252) corresponds to #C084FC
-      expect(color).toMatch(/rgb\(192,\s*132,\s*252\)/);
+      // The redesigned link uses the accent link colour: it must be distinguishable from body text
+      const colors = await forgotLink.evaluate((el) => ({
+        link: window.getComputedStyle(el).color,
+        body: window.getComputedStyle(document.body).color,
+      }));
+      expect(colors.link).not.toBe(colors.body);
 
       // Verify focusability
       await forgotLink.focus();
@@ -63,27 +65,27 @@ test.describe('LEVELNLEARN V2 — FORGOT PASSWORD & RESET PASSWORD MASTER AUDIT'
     test('1.2: Clicking Forgot Password link transitions to dedicated recovery interface and back', async ({ page }) => {
       await page.goto(BASE_URL);
 
-      await page.click('button:has-text("Sign In")');
+      await page.click('#nav-signin-btn');
       await expect(page.locator('#forgot-password-link')).toBeVisible();
 
       // Click Forgot Password?
       await page.click('#forgot-password-link');
 
       // Verify Dedicated Recovery Interface heading and description
-      await expect(page.locator('h3:has-text("Forgot your password?")')).toBeVisible();
-      await expect(page.locator('text=Enter your registered SRMIST email address. We\'ll help you reset your password.')).toBeVisible();
+      await expect(page.getByRole('dialog').getByRole('heading', { name: 'Reset your password' })).toBeVisible();
+      await expect(page.getByText('Enter your registered SRMIST email and we will send reset instructions.')).toBeVisible();
 
       // Verify email input and Send Reset Link button
       const emailInput = page.locator('#forgot-password-email-input');
       await expect(emailInput).toBeVisible();
       const sendBtn = page.locator('#send-reset-link-btn');
       await expect(sendBtn).toBeVisible();
-      await expect(sendBtn).toContainText('Send Reset Link');
+      await expect(sendBtn).toContainText(/send reset link/i);
 
       // Verify Secondary action: Back to Sign In
       const backBtn = page.locator('#back-to-signin-btn');
       await expect(backBtn).toBeVisible();
-      await expect(backBtn).toContainText('Back to Sign In');
+      await expect(backBtn).toContainText(/back to sign in/i);
 
       // Click Back to Sign In and verify return to login form
       await backBtn.click();
@@ -272,7 +274,7 @@ test.describe('LEVELNLEARN V2 — FORGOT PASSWORD & RESET PASSWORD MASTER AUDIT'
       // 3. Open Reset Password page in browser
       const urlObj = new URL(resetUrl);
       await page.goto(`${BASE_URL}${urlObj.pathname}${urlObj.search}`);
-      await expect(page.locator('h2:has-text("Create a New Password")')).toBeVisible();
+      await expect(page.locator('h1:has-text("Create a New Password")')).toBeVisible();
       await expect(page.locator(`text=${testEmail}`)).toBeVisible();
 
       // 4. Test Password Mismatch validation
@@ -290,7 +292,7 @@ test.describe('LEVELNLEARN V2 — FORGOT PASSWORD & RESET PASSWORD MASTER AUDIT'
       await submitBtn.click();
 
       // 7. Verify Success Confirmation view
-      await expect(page.locator('h3:has-text("Password Reset Complete!")')).toBeVisible();
+      await expect(page.locator('h1:has-text("Password Reset Complete!")')).toBeVisible();
       await expect(page.locator('text=Your password has been updated successfully.')).toBeVisible();
 
       // 8. Verify NO automatic login occurred

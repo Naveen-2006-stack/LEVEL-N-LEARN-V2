@@ -420,3 +420,12 @@ export async function closeRedis() {
   await Promise.allSettled(clients.map((c) => c.quit().catch(() => c.disconnect())));
   isRedisConnected = false;
 }
+
+/**
+ * Returns the live ioredis client once connected, or null when running on the
+ * in-memory fallback. Use for libraries that need a real client (e.g. the
+ * rate-limit Redis store); app code should keep using the `redis` proxy.
+ */
+export function getLiveRedisClient() {
+  return isRedisConnected && realRedis ? realRedis : null;
+}

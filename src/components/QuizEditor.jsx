@@ -6,6 +6,9 @@ import {
 import {
   Modal, Button, Card, Field, TextInput, TextArea, Select, Alert, Skeleton, Spinner, useToast,
 } from './common/UIComponents.jsx';
+import QuestionTypeFields, { validateTypeFields, serializeTypeFields } from './editor/QuestionTypeFields.jsx';
+import { prepareImage, uploadQuestionImage } from '../lib/imageUpload.js';
+import RegenerateQuestionButton from './ai/RegenerateQuestionButton.jsx';
 import '../styles/globals.css';
 import '../styles/pages/editor.css';
 
@@ -41,25 +44,42 @@ function friendlyError(message = '') {
 let uidCounter = 0;
 const uid = () => `q${Date.now().toString(36)}${(uidCounter += 1)}`;
 
+const TIME_LIMIT_OPTIONS = [5, 10, 15, 20, 30, 45, 60, 90, 120];
+const DEFAULT_TIME_LIMIT = 20;
+const validTimeLimit = (v) => {
+  const n = Number(v);
+  return v !== null && v !== '' && Number.isInteger(n) && n >= 5 && n <= 300 ? n : DEFAULT_TIME_LIMIT;
+};
+
 const blankQuestion = () => ({
   uid: uid(),
   question_text: '',
   options: ['', '', '', ''],
   correct_option: 0,
   difficulty_tier: 'medium',
+  time_limit_seconds: DEFAULT_TIME_LIMIT,
   image_url: null,
+  question_type: 'mcq',
+  correct_options: null,
+  accepted_answers: null,
 });
 
 const normalizeQuestion = (q) => {
+  const type = q.question_type || 'mcq';
   const opts = Array.isArray(q.options) ? q.options.map((o) => String(o ?? '')) : [];
-  while (opts.length < 4) opts.push('');
+  if (type === 'type_answer') opts.length = 0;
+  while (type !== 'type_answer' && type !== 'true_false' && opts.length < 4) opts.push('');
   return {
+    question_type: type,
+    correct_options: Array.isArray(q.correct_options) ? q.correct_options : null,
+    accepted_answers: type === 'type_answer' ? (q.accepted_answers?.length ? q.accepted_answers : opts) : null,
     uid: uid(),
     id: q.id,
     question_text: q.question_text || '',
-    options: opts.slice(0, 4),
-    correct_option: Number.isInteger(q.correct_option) && q.correct_option >= 0 && q.correct_option < 4 ? q.correct_option : 0,
+    options: opts.slice(0, type === 'mcq' ? 4 : 8),
+    correct_option: Number.isInteger(q.correct_option) && q.correct_option >= 0 && q.correct_option < (type === 'true_false' ? 2 : 4) ? q.correct_option : 0,
     difficulty_tier: q.difficulty_tier || 'medium',
+    time_limit_seconds: validTimeLimit(q.time_limit_seconds),
     image_url: q.image_url || null,
   };
 };
@@ -67,8 +87,8 @@ const normalizeQuestion = (q) => {
 const snapshot = (title, description, questions) => JSON.stringify({
   title,
   description,
-  questions: questions.map(({ question_text, options, correct_option, difficulty_tier, image_url }) => (
-    { question_text, options, correct_option, difficulty_tier, image_url }
+  questions: questions.map(({ question_text, options, correct_option, difficulty_tier, time_limit_seconds, image_url, question_type, correct_options, accepted_answers }) => (
+    { question_text, options, correct_option, difficulty_tier, time_limit_seconds, image_url, question_type, correct_options, accepted_answers }
   )),
 });
 
@@ -86,14 +106,24 @@ function validate(title, questions) {
       e.text = 'Enter the question text.';
       out.list.push({ qi: i, text: `Question ${i + 1} needs question text.` });
     }
-    if (filledCount(q) < 2) {
+    if ((q.question_type || 'mcq') !== 'mcq') {
+      const te = validateTypeFields(q);
+      if (te) {
+        e.options = te;
+        out.list.push({ qi: i, text: `Question ${i + 1}: ${te}` });
+      }
+    } else if (filledCount(q) < 2) {
       e.options = 'Fill in at least two answer options.';
       out.list.push({ qi: i, text: `Question ${i + 1} needs at least two answer options.` });
     } else if (!q.options[q.correct_option]?.trim()) {
       e.correct = 'Mark one filled-in option as the correct answer.';
       out.list.push({ qi: i, text: `Question ${i + 1} needs one correct answer that has text.` });
     }
-    if (e.text || e.options || e.correct) out.questions[i] = e;
+    if (q.image_url && !/^https?:\/\//i.test(q.image_url)) {
+      e.image = 'This image was saved in an old format. Remove it and upload it again.';
+      out.list.push({ qi: i, text: `Question ${i + 1} has an old-format image. Remove it and upload it again.` });
+    }
+    if (e.text || e.options || e.correct || e.image) out.questions[i] = e;
   });
   return out;
 }
@@ -119,6 +149,8 @@ export function QuizEditor({ quizId, isOpen, onClose, onQuizSaved, currentUser }
   const [urlOpen, setUrlOpen] = useState(false);
   const [tempImageUrl, setTempImageUrl] = useState('');
   const [imageError, setImageError] = useState('');
+  const [uploadingUid, setUploadingUid] = useState(null);
+  const fileInputRef = useRef(null);
   const radioRefs = useRef([]);
   const summaryRef = useRef(null);
   const loadSeq = useRef(0);
@@ -274,10 +306,29 @@ export function QuizEditor({ quizId, isOpen, onClose, onQuizSaved, currentUser }
     setUrlOpen(false);
   };
 
+  const handleImageFile = async (file, targetUid) => {
+    if (!file) return;
+    setImageError('');
+    setUrlOpen(false);
+    setUploadingUid(targetUid);
+    try {
+      const blob = await prepareImage(file);
+      const url = await uploadQuestionImage(blob, token);
+      setQuestions((prev) => prev.map((x) => (x.uid === targetUid ? { ...x, image_url: url } : x)));
+      toast?.success?.('Image uploaded');
+    } catch (err) {
+      setImageError(err?.message || 'Upload failed. Try again.');
+    } finally {
+      setUploadingUid(null);
+      if (fileInputRef.current) fileInputRef.current.value = '';
+    }
+  };
+  const pickImage = () => fileInputRef.current?.click();
+
   /* ---------- Save ---------- */
   const handleSave = async (e) => {
     e?.preventDefault();
-    if (isSaving) return;
+    if (isSaving || uploadingUid !== null) return;
     setSaveError('');
     if (errors.list.length) {
       setShowErrors(true);
@@ -299,7 +350,9 @@ export function QuizEditor({ quizId, isOpen, onClose, onQuizSaved, currentUser }
             options: kept.map((o) => o.text),
             correct_option: kept.findIndex((o) => o.idx === x.correct_option),
             difficulty_tier: x.difficulty_tier || 'medium',
+            time_limit_seconds: Number(validTimeLimit(x.time_limit_seconds)),
             image_url: x.image_url || null,
+            ...serializeTypeFields(x),
           };
         }),
       };
@@ -388,7 +441,7 @@ export function QuizEditor({ quizId, isOpen, onClose, onQuizSaved, currentUser }
         variant="primary"
         icon={<Save size={18} aria-hidden="true" />}
         loading={isSaving}
-        disabled={isLoading || !!loadError}
+        disabled={isLoading || !!loadError || uploadingUid !== null}
         onClick={handleSave}
       >
         {isSaving ? 'Saving' : 'Save quiz'}
@@ -570,12 +623,13 @@ export function QuizEditor({ quizId, isOpen, onClose, onQuizSaved, currentUser }
               <div className="qe-qhead">
                 <h3>Question {qi + 1}</h3>
                 <div className="qe-tools">
+                  <RegenerateQuestionButton quizId={activeId} token={token} title={title} question={q} allQuestions={questions} onReplace={(fields) => patchQuestion(qi, fields)} />
                   <Button variant="secondary" size="sm" className="btn-icon" aria-label="Move question up" title="Move up"
                     disabled={qi === 0} onClick={() => moveQuestion(qi, -1)} icon={<ArrowUp size={18} aria-hidden="true" />} />
                   <Button variant="secondary" size="sm" className="btn-icon" aria-label="Move question down" title="Move down"
                     disabled={qi === questions.length - 1} onClick={() => moveQuestion(qi, 1)} icon={<ArrowDown size={18} aria-hidden="true" />} />
                   <Button variant="danger" size="sm" className="btn-icon" aria-label="Delete question" title="Delete question"
-                    disabled={questions.length <= 1} onClick={() => deleteQuestion(qi)} icon={<Trash2 size={18} aria-hidden="true" />} />
+                    disabled={questions.length <= 1 || uploadingUid === q.uid} onClick={() => deleteQuestion(qi)} icon={<Trash2 size={18} aria-hidden="true" />} />
                 </div>
               </div>
 
@@ -590,15 +644,41 @@ export function QuizEditor({ quizId, isOpen, onClose, onQuizSaved, currentUser }
                 error={qErr.text}
               />
 
+              <QuestionTypeFields q={q} qi={qi} onPatch={(patch) => patchQuestion(qi, patch)} error={qErr.options} />
+
               {/* Image */}
-              <div className="qe-image">
+              <div
+                className="qe-image"
+                aria-busy={uploadingUid === q.uid}
+                onDragOver={(e) => { if (e.dataTransfer?.types?.includes('Files')) e.preventDefault(); }}
+                onDrop={(e) => {
+                  const file = e.dataTransfer?.files?.[0];
+                  if (!file) return;
+                  e.preventDefault();
+                  if (uploadingUid === null) handleImageFile(file, q.uid);
+                }}
+              >
+                <input
+                  ref={fileInputRef}
+                  type="file"
+                  accept="image/png,image/jpeg,image/webp,image/gif"
+                  hidden
+                  aria-hidden="true"
+                  tabIndex={-1}
+                  onChange={(e) => handleImageFile(e.target.files?.[0], q.uid)}
+                />
                 {q.image_url ? (
                   <>
                     <div className="qe-image-row">
                       <span style={{ display: 'flex', alignItems: 'center', gap: 8, fontWeight: 700 }}>
                         <ImageIcon size={18} aria-hidden="true" /> Attached Image
                       </span>
-                      <Button variant="ghost" size="sm" onClick={() => patchQuestion(qi, { image_url: null })}>Remove image</Button>
+                      <div className="qe-actions">
+                        <Button variant="secondary" size="sm" onClick={pickImage} disabled={uploadingUid !== null}>
+                          {uploadingUid === q.uid ? 'Uploading…' : 'Replace'}
+                        </Button>
+                        <Button variant="ghost" size="sm" onClick={() => { patchQuestion(qi, { image_url: null }); setImageError(''); }} disabled={uploadingUid !== null}>Remove image</Button>
+                      </div>
                     </div>
                     <img src={q.image_url} alt={`Attached to question ${qi + 1}`} />
                   </>
@@ -620,17 +700,23 @@ export function QuizEditor({ quizId, isOpen, onClose, onQuizSaved, currentUser }
                 ) : (
                   <div className="qe-image-row">
                     <span className="small" style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                      <ImageIcon size={18} aria-hidden="true" /> No image attached. Paste a link to an image hosted online.
+                      <ImageIcon size={18} aria-hidden="true" style={{ flexShrink: 0 }} />
+                      {uploadingUid === q.uid ? 'Uploading image…' : 'No image attached. Upload one (PNG, JPEG, WebP or GIF) or paste a link.'}
                     </span>
                     <div className="qe-actions">
-                      <Button variant="secondary" size="sm" onClick={() => { setUrlOpen(true); setTempImageUrl(''); setImageError(''); }}>Paste URL</Button>
+                      <Button variant="primary" size="sm" onClick={pickImage} disabled={uploadingUid !== null}>
+                        {uploadingUid === q.uid ? 'Uploading…' : 'Upload image'}
+                      </Button>
+                      <Button variant="secondary" size="sm" disabled={uploadingUid !== null} onClick={() => { setUrlOpen(true); setTempImageUrl(''); setImageError(''); }}>Paste URL</Button>
                     </div>
                   </div>
                 )}
                 {imageError && <p className="field-error" role="alert">{imageError}</p>}
+                {showErrors && qErr.image && !imageError && <p className="field-error" role="alert">{qErr.image}</p>}
               </div>
 
               {/* Answer options */}
+              {(q.question_type || 'mcq') === 'mcq' && (
               <fieldset className="qe-opts">
                 <legend>Answer options</legend>
                 <div role="radiogroup" aria-label={`Correct answer for question ${qi + 1}`} className="qe-opts">
@@ -677,6 +763,7 @@ export function QuizEditor({ quizId, isOpen, onClose, onQuizSaved, currentUser }
                 )}
                 <p className="field-hint">Leave an option blank to use fewer than four. Exactly one option is the correct answer.</p>
               </fieldset>
+              )}
             </Card>
           </div>
 
@@ -693,6 +780,17 @@ export function QuizEditor({ quizId, isOpen, onClose, onQuizSaved, currentUser }
                 <option value="easy">Easy (10 pts)</option>
                 <option value="medium">Medium (15 pts)</option>
                 <option value="hard">Hard (25 pts)</option>
+              </Select>
+              <Select
+                label="Time limit"
+                hint="Seconds players get to answer."
+                value={String(validTimeLimit(q.time_limit_seconds))}
+                onChange={(e) => patchQuestion(qi, { time_limit_seconds: Number(e.target.value) })}
+              >
+                {(TIME_LIMIT_OPTIONS.includes(validTimeLimit(q.time_limit_seconds))
+                  ? TIME_LIMIT_OPTIONS
+                  : [...TIME_LIMIT_OPTIONS, validTimeLimit(q.time_limit_seconds)].sort((a, b) => a - b)
+                ).map((n) => <option key={n} value={n}>{n} s</option>)}
               </Select>
             </Card>
             <Card>

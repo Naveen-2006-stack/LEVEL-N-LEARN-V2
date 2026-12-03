@@ -21,6 +21,8 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm run check
+      - run: node --test tests/unit/
+      - run: npm run test:fallback-store
       - name: Load test script parses and refuses non-local targets
         run: |
           node --check scripts/load/room-300.js
@@ -45,6 +47,10 @@ jobs:
           --health-cmd "redis-cli ping" --health-interval 5s --health-timeout 3s --health-retries 10
     env:
       CI: '1'
+      API_URL: http://localhost:4000
+      HW_API_BASE: http://localhost:4000
+      # The Node server serves the built dist/, so the service worker spec can use it.
+      PWA_URL: http://localhost:4000
       REDIS_URL: redis://127.0.0.1:6379
       JWT_SECRET: ci-only-secret-ci-only-secret-ci-only-secret
       # Optional real backends. Specs that need them skip when these are empty.
