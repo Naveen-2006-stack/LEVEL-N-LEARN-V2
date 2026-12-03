@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
-  Sparkles, Plus, Play, Pencil, Trash2, Search, ShieldAlert, BookOpen, RefreshCw,
+  Sparkles, Plus, Play, Pencil, Trash2, Search, ShieldAlert, BookOpen, RefreshCw, BarChart3,
 } from 'lucide-react';
 import authService from '../services/authService.js';
 import AppShell from './common/AppShell.jsx';
@@ -255,6 +255,7 @@ export function HostDashboard() {
           <div className="dash-actions">
             <Button id="create-manual-quiz-btn" variant="secondary" icon={<Plus />} onClick={() => openEditor(null)}>New quiz</Button>
             <Button id="generate-ai-quiz-btn" icon={<Sparkles />} onClick={openGenerate}>Generate with AI</Button>
+            <Button variant="ghost" icon={<BarChart3 />} onClick={() => navigate('/reports')}>Reports</Button>
             {isSuperAdmin && (
               <Button variant="ghost" icon={<ShieldAlert />} onClick={() => navigate('/admin-console')}>Admin console</Button>
             )}

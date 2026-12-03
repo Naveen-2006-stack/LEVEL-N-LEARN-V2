@@ -4,6 +4,7 @@ import LandingPage from './components/LandingPage.jsx';
 import HostDashboard from './components/HostDashboard.jsx';
 import SuperAdminConsole from './components/SuperAdminConsole.jsx';
 import Arena from './components/Arena.jsx';
+import ReportsPage from './components/reports/ReportsPage.jsx';
 import ResetPasswordPage from './components/ResetPasswordPage.jsx';
 import AppShell from './components/common/AppShell.jsx';
 import authService from './services/authService.js';
@@ -79,6 +80,10 @@ export function App() {
             </RequireAuth>
           }
         />
+
+        {/* Host session reports */}
+        <Route path="/reports" element={<RequireAuth><ReportsPage /></RequireAuth>} />
+        <Route path="/reports/:sessionId" element={<RequireAuth><ReportsPage /></RequireAuth>} />
 
         {/* Protected Arena Route */}
         <Route

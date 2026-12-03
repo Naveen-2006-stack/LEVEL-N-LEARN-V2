@@ -12,6 +12,7 @@ import {
 } from './common/UIComponents.jsx';
 import '../styles/globals.css';
 import '../styles/pages/arena.css';
+import PracticeMode from './practice/PracticeMode.jsx';
 
 const QUESTION_SECONDS = 15;
 const MAX_RETRIES = 6;
@@ -96,6 +97,8 @@ export function Arena({ roomPin, onStatusChange }) {
   const navigate = useNavigate();
   const reduceMotion = useReducedMotion();
   const currentUser = authService.getCurrentUser();
+  const [practiceSessionId, setPracticeSessionId] = useState(null);
+  const [practiceOpen, setPracticeOpen] = useState(false);
   const username = currentUser?.email || 'netid@srmist.edu.in';
   const userId = currentUser?.id;
   const userToken = currentUser?.token;
@@ -251,6 +254,7 @@ export function Arena({ roomPin, onStatusChange }) {
           storePlayerSession(data.playerId, data.playerToken);
         }
         setPlayers(data.activePlayers || {});
+        if (data.gameState?.sessionId) setPracticeSessionId(data.gameState.sessionId);
         setGameState(data.gameState);
         if (data.gameState?.status === 'active') {
           const idx = data.gameState.currentQuestionIndex || 0;
@@ -671,6 +675,7 @@ export function Arena({ roomPin, onStatusChange }) {
     return frame(
       <div className="arena-center">
         {showConfetti && <Confetti />}
+        {practiceOpen && <PracticeMode sessionId={practiceSessionId} onClose={() => setPracticeOpen(false)} />}
         <Trophy size={40} aria-hidden="true" />
         <h1>Game over</h1>
         <p role="status">
@@ -705,6 +710,7 @@ export function Arena({ roomPin, onStatusChange }) {
         )}
         <div className="arena-actions">
           {goDashboard}
+          {!isHost && practiceSessionId && <Button variant="highlight" onClick={() => setPracticeOpen(true)}>Practice what you missed</Button>}
           {!isHost && <Button variant="secondary" onClick={() => navigate('/')}>Play again</Button>}
         </div>
       </div>,

@@ -2,6 +2,7 @@ import crypto from 'crypto';
 import { redis } from '../config/redis.js';
 import { supabase } from '../config/supabase.js';
 import { quizService } from './quizService.js';
+import { reportService } from './reportService.js';
 import { signAuthToken, verifyAuthToken } from '../utils/cryptoUtils.js';
 
 // Resilient in-memory session registry for zero-downtime offline/test execution
@@ -339,6 +340,7 @@ export const gameEngineService = {
         status: meta.status || 'lobby',
         currentQuestionIndex: parseInt(meta.current_question || '0', 10),
         hostId: meta.host_id,
+        sessionId: meta.session_id || null,
         questions,
       }
     };
@@ -603,6 +605,10 @@ export const gameEngineService = {
       await redis.hset(streaksKey, playerId, 0);
     }
 
+    // [reports] log this scored answer for session reports / practice review (never throws)
+    await reportService.recordAnswer(roomPin, { playerId, questionIndex: qIndex, answer: selectedOption, isCorrect, responseTimeMs: safeResponseTimeMs, points: pointsAwarded });
+    // [/reports]
+
     // Record response time and timestamp for deterministic leaderboard tie-breaking (E5)
     await redis.hincrby(`room:${roomPin}:response_times`, playerId, safeResponseTimeMs);
     await redis.hset(`room:${roomPin}:last_answer_at`, playerId, Date.now());
@@ -691,6 +697,7 @@ export const gameEngineService = {
 
     const sessionId = meta.session_id;
     const leaderboard = await this.getLeaderboard(roomPin);
+    const reportCtx = await reportService.collectForTeardown(roomPin); // [reports]
 
     // 1. Update Game Session Status in Supabase
     await supabase
@@ -715,17 +722,19 @@ export const gameEngineService = {
           final_score: p.score,
           action_points_earned: p.actionPoints,
           violation_logs: p.violationLogs || [],
+          correct_count: reportCtx.correctByPlayer[p.playerId] || 0, // [reports]
         });
+        reportCtx.userIds[p.playerId] = userProfile.id; // [reports]
       }
 
-      const { error: bulkErr } = await supabase
-        .from('session_results')
-        .upsert(resultsPayload, { onConflict: 'session_id, player_id' });
+      const { error: bulkErr } = await reportService.upsertResults(resultsPayload); // [reports] retries without correct_count if unmigrated
 
       if (bulkErr) {
         console.error(`[Game Engine] Bulk teardown insert error: ${bulkErr.message}`);
       }
     }
+
+    await reportService.flush(roomPin, reportCtx, { sessionId, meta, leaderboard }); // [reports]
 
     // 3. Clean up Redis Keys
     const keysToDelete = [
