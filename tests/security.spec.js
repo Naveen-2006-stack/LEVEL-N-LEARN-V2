@@ -1,6 +1,8 @@
 import { test, expect } from '@playwright/test';
 
 test.describe('LevelNLearn Security, Anti-Cheat, and Authority Suite', () => {
+  // Supabase is unreachable in dev: persistence calls fall back after ~7s each, so allow extra time.
+  test.describe.configure({ timeout: 90000 });
   test('Ensures ZERO Google Login or fake social OAuth buttons exist in the DOM', async ({ page }) => {
     await page.goto('/');
 
@@ -9,7 +11,7 @@ test.describe('LevelNLearn Security, Anti-Cheat, and Authority Suite', () => {
     await expect(googleButton).toHaveCount(0);
 
     // Open Auth Drawer and check Auth Drawer DOM
-    await page.click('button:has-text("Sign In")');
+    await page.click('#nav-signin-btn');
     await page.waitForSelector('input[type="email"]');
 
     const drawerGoogle = page.locator('button:has-text("Google"), [aria-label*="Google"], .google-btn');
@@ -20,7 +22,7 @@ test.describe('LevelNLearn Security, Anti-Cheat, and Authority Suite', () => {
     await page.goto('/');
 
     // Sign in as standard student
-    await page.click('button:has-text("Sign In")');
+    await page.click('#nav-signin-btn');
     await page.fill('input[type="email"]', 'standardstudent@srmist.edu.in');
     await page.fill('input[type="password"]', 'pass123');
     await page.click('button:has-text("Sign In & Continue")');
@@ -31,7 +33,7 @@ test.describe('LevelNLearn Security, Anti-Cheat, and Authority Suite', () => {
 
     // Should be redirected back to /dashboard
     await page.waitForURL('**/dashboard');
-    await expect(page.locator('text=Welcome back')).toBeVisible();
+    await expect(page.getByRole('heading', { name: /Welcome back/ })).toBeVisible();
   });
 
   test('Client payload question data never leaks correct_option answer keys', async ({ page, request }) => {
@@ -107,7 +109,7 @@ test.describe('LevelNLearn Security, Anti-Cheat, and Authority Suite', () => {
     await page.goto('/');
 
     // Sign in as student
-    await page.click('button:has-text("Sign In")');
+    await page.click('#nav-signin-btn');
     await page.fill('input[type="email"]', 'examinee@srmist.edu.in');
     await page.fill('input[type="password"]', 'pass123');
     await page.click('button:has-text("Sign In & Continue")');
