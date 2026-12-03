@@ -53,6 +53,18 @@ export const rateLimits = {
     },
   },
 
+  // Self-paced homework: host management is modest, student play is per user (NAT-friendly).
+  homeworkHost: limit(envInt('RATE_LIMIT_HOMEWORK_HOST_MAX', 60)),
+  homeworkPlay: {
+    timeWindow: '1 minute',
+    max: (request, key) => (String(key).startsWith('ip:') ? ipCeiling : envInt('RATE_LIMIT_HOMEWORK_PLAY_MAX', 120) * mult),
+    keyGenerator(request) {
+      const header = request.headers?.authorization;
+      const decoded = header && header.startsWith('Bearer ') ? verifyAuthToken(header.slice(7)) : null;
+      return decoded?.userId ? `hw:${decoded.userId}` : `ip:${request.ip}`;
+    },
+  },
+
   generate: {
     ...limit(envInt('RATE_LIMIT_AI_MAX', 6)),
     // Key AI generation by authenticated user so one account cannot burn quota

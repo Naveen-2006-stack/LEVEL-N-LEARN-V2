@@ -13,6 +13,7 @@ import { uploadRoutes } from './routes/uploadRoutes.js';
 import { gameRoutes } from './routes/gameRoutes.js';
 import { checkRedisHealth, closeRedis, redisReady, getLiveRedisClient } from './config/redis.js';
 import { progressRoutes } from './routes/progressRoutes.js';
+import { assignmentRoutes } from './routes/assignmentRoutes.js';
 import { rateLimits } from './utils/rateLimits.js';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -227,6 +228,7 @@ await server.register(quizRoutes, { prefix: '/api' });
 await server.register(uploadRoutes, { prefix: '/api' });
 await server.register(gameRoutes, { prefix: '/api' });
 await server.register(progressRoutes, { prefix: '/api' });
+await server.register(assignmentRoutes, { prefix: '/api' });
 
 // 6. Start server (only when run directly / self-hosted; Vercel imports the handler below)
 let shuttingDown = false;

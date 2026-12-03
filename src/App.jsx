@@ -9,6 +9,8 @@ import AppShell from './components/common/AppShell.jsx';
 import ProgressPage from './components/progress/ProgressPage.jsx';
 import CourseLeaderboard from './components/progress/CourseLeaderboard.jsx';
 import JoinByLink from './components/arena/JoinByLink.jsx';
+import HomeworkPlayer from './components/homework/HomeworkPlayer.jsx';
+import HomeworkPage from './components/homework/HomeworkPage.jsx';
 import authService from './services/authService.js';
 import './styles/globals.css';
 
@@ -99,6 +101,10 @@ export function App() {
             </RequireAuth>
           }
         />
+
+        {/* Self-paced homework: player (sign-in handled inside) and host list */}
+        <Route path="/hw/:code" element={<HomeworkPlayer />} />
+        <Route path="/homework" element={<RequireAuth><HomeworkPage /></RequireAuth>} />
 
         {/* Restricted Super Admin Console Route */}
         <Route
