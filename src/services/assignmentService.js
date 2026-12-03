@@ -2,6 +2,7 @@ import crypto from 'crypto';
 import { supabase } from '../config/supabase.js';
 import { quizService } from './quizService.js';
 import { hmacSeed } from '../utils/cryptoUtils.js';
+import { canAccessQuiz } from './quizAccess.js';
 import {
   decodeQuestionRow, isAnswerCorrect, isAnswerShapeValid, stripAnswerKey, describeCorrectAnswer,
   orderingPermutation, mapShownToOriginal,
@@ -137,9 +138,10 @@ function recompute(answers) {
 
 export const assignmentService = {
   async create({ hostId, quizId, title, dueAt, settings }) {
-    const quiz = await quizService.getQuizOwner(quizId);
-    if (!quiz) throw new AssignmentError(404, 'Quiz not found', 'NOT_FOUND');
-    if (quiz.creator_id !== hostId) throw new AssignmentError(403, 'You can only assign your own quizzes', 'FORBIDDEN');
+    // Owners and co-hosts may assign (see quizAccess.js).
+    const access = await canAccessQuiz(hostId, quizId, 'host');
+    if (!access.exists) throw new AssignmentError(404, 'Quiz not found', 'NOT_FOUND');
+    if (!access.allowed) throw new AssignmentError(403, 'You can only assign your own or co-hosted quizzes', 'FORBIDDEN');
     const questions = await loadQuestions(quizId);
     if (!questions.length) throw new AssignmentError(400, 'This quiz has no questions', 'EMPTY_QUIZ');
     let fallbackTitle = title;

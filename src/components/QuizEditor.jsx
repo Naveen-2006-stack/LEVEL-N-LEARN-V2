@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Plus, Trash2, ArrowUp, ArrowDown, Image as ImageIcon, Sparkles, Save,
-  ChevronDown, ChevronUp, Circle, CircleCheck, TriangleAlert,
+  ChevronDown, ChevronUp, Circle, CircleCheck, TriangleAlert, Library,
 } from 'lucide-react';
 import {
   Modal, Button, Card, Field, TextInput, TextArea, Select, Alert, Skeleton, Spinner, useToast,
@@ -11,6 +11,9 @@ import { prepareImage, uploadQuestionImage } from '../lib/imageUpload.js';
 import RegenerateQuestionButton from './ai/RegenerateQuestionButton.jsx';
 import '../styles/globals.css';
 import '../styles/pages/editor.css';
+import '../styles/pages/bank.css';
+import TagInput from './bank/TagInput.jsx';
+import QuestionBankPicker from './bank/QuestionBankPicker.jsx';
 
 /**
  * QuizEditor - create or edit a quiz.
@@ -62,6 +65,7 @@ const blankQuestion = () => ({
   question_type: 'mcq',
   correct_options: null,
   accepted_answers: null,
+  tags: [],
 });
 
 const normalizeQuestion = (q) => {
@@ -81,14 +85,17 @@ const normalizeQuestion = (q) => {
     difficulty_tier: q.difficulty_tier || 'medium',
     time_limit_seconds: validTimeLimit(q.time_limit_seconds),
     image_url: q.image_url || null,
+    tags: Array.isArray(q.tags) ? q.tags : [],
   };
 };
 
-const snapshot = (title, description, questions) => JSON.stringify({
+const snapshot = (title, description, questions, course = '', quizTags = []) => JSON.stringify({
   title,
   description,
-  questions: questions.map(({ question_text, options, correct_option, difficulty_tier, time_limit_seconds, image_url, question_type, correct_options, accepted_answers }) => (
-    { question_text, options, correct_option, difficulty_tier, time_limit_seconds, image_url, question_type, correct_options, accepted_answers }
+  course,
+  quizTags,
+  questions: questions.map(({ question_text, options, correct_option, difficulty_tier, time_limit_seconds, image_url, question_type, correct_options, accepted_answers, tags }) => (
+    { question_text, options, correct_option, difficulty_tier, time_limit_seconds, image_url, question_type, correct_options, accepted_answers, tags }
   )),
 });
 
@@ -141,6 +148,9 @@ export function QuizEditor({ quizId, isOpen, onClose, onQuizSaved, currentUser }
 
   const [title, setTitle] = useState('');
   const [description, setDescription] = useState('');
+  const [course, setCourse] = useState('');
+  const [quizTags, setQuizTags] = useState([]);
+  const [bankOpen, setBankOpen] = useState(false);
   const [questions, setQuestions] = useState([blankQuestion()]);
   const [current, setCurrent] = useState(0);
   const [baseline, setBaseline] = useState('');
@@ -173,9 +183,11 @@ export function QuizEditor({ quizId, isOpen, onClose, onQuizSaved, currentUser }
     const d = data.description || '';
     setTitle(t);
     setDescription(d);
+    setCourse(data.course || '');
+    setQuizTags(Array.isArray(data.tags) ? data.tags : []);
     setQuestions(qs);
     setCurrent(0);
-    setBaseline(snapshot(t, d, qs));
+    setBaseline(snapshot(t, d, qs, data.course || '', Array.isArray(data.tags) ? data.tags : []));
   }, []);
 
   const loadQuiz = useCallback(async (id) => {
@@ -220,6 +232,8 @@ export function QuizEditor({ quizId, isOpen, onClose, onQuizSaved, currentUser }
       const first = [blankQuestion()];
       setTitle('');
       setDescription('');
+      setCourse('');
+      setQuizTags([]);
       setQuestions(first);
       setCurrent(0);
       setIsLoading(false);
@@ -228,8 +242,8 @@ export function QuizEditor({ quizId, isOpen, onClose, onQuizSaved, currentUser }
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isOpen, quizId]);
 
-  const dirty = useMemo(() => isOpen && baseline !== '' && snapshot(title, description, questions) !== baseline,
-    [isOpen, baseline, title, description, questions]);
+  const dirty = useMemo(() => isOpen && baseline !== '' && snapshot(title, description, questions, course, quizTags) !== baseline,
+    [isOpen, baseline, title, description, questions, course, quizTags]);
 
   // Warn on browser tab close while there are unsaved edits
   useEffect(() => {
@@ -342,6 +356,8 @@ export function QuizEditor({ quizId, isOpen, onClose, onQuizSaved, currentUser }
         token,
         title: title.trim(),
         description: description.trim(),
+        course: course.trim() || null,
+        tags: quizTags,
         questions: questions.map((x) => {
           // Drop blank options and re-point the correct answer at the kept list.
           const kept = x.options.map((text, idx) => ({ text: text.trim(), idx })).filter((o) => o.text);
@@ -353,6 +369,7 @@ export function QuizEditor({ quizId, isOpen, onClose, onQuizSaved, currentUser }
             time_limit_seconds: Number(validTimeLimit(x.time_limit_seconds)),
             image_url: x.image_url || null,
             ...serializeTypeFields(x),
+            tags: x.tags || [],
           };
         }),
       };
@@ -364,7 +381,7 @@ export function QuizEditor({ quizId, isOpen, onClose, onQuizSaved, currentUser }
       const result = await res.json();
       if (!res.ok || !result.success) throw new Error(result.error || 'The server did not accept the quiz.');
       toast.success(activeId ? 'Quiz updated successfully!' : 'Quiz created successfully!');
-      setBaseline(snapshot(title, description, questions));
+      setBaseline(snapshot(title, description, questions, course, quizTags));
       onQuizSaved?.(result.data);
       onClose?.();
     } catch (err) {
@@ -616,6 +633,20 @@ export function QuizEditor({ quizId, isOpen, onClose, onQuizSaved, currentUser }
                 maxLength={LIMITS.description}
                 onChange={(e) => setDescription(e.target.value)}
               />
+              <div className="editor-meta-row">
+                <TextInput
+                  label="Course"
+                  placeholder="e.g. CS101"
+                  value={course}
+                  maxLength={100}
+                  onChange={(e) => setCourse(e.target.value)}
+                  type="text"
+                />
+                <TagInput label="Quiz tags" value={quizTags} onChange={setQuizTags} placeholder="e.g. unit-3" />
+              </div>
+              <div>
+                <Button variant="secondary" size="sm" icon={<Library />} onClick={() => setBankOpen(true)}>Add from question bank</Button>
+              </div>
             </Card>
 
             {/* Current question */}
@@ -715,6 +746,13 @@ export function QuizEditor({ quizId, isOpen, onClose, onQuizSaved, currentUser }
                 {showErrors && qErr.image && !imageError && <p className="field-error" role="alert">{qErr.image}</p>}
               </div>
 
+              <TagInput
+                label="Question tags"
+                value={q.tags || []}
+                onChange={(tags) => patchQuestion(qi, { tags })}
+                placeholder="e.g. paging"
+              />
+
               {/* Answer options */}
               {(q.question_type || 'mcq') === 'mcq' && (
               <fieldset className="qe-opts">
@@ -804,6 +842,20 @@ export function QuizEditor({ quizId, isOpen, onClose, onQuizSaved, currentUser }
           </aside>
         </form>
       )}
+      <QuestionBankPicker
+        open={bankOpen}
+        onClose={() => setBankOpen(false)}
+        token={token}
+        onInsert={(picked) => {
+          const added = picked.map(normalizeQuestion);
+          if (!added.length) return;
+          setQuestions((prev) => {
+            const onlyBlank = prev.length === 1 && !prev[0].question_text.trim() && !prev[0].options.some((o) => o.trim());
+            return [...(onlyBlank ? [] : prev), ...added].slice(0, LIMITS.questions);
+          });
+          toast.success(`Added ${added.length} ${added.length === 1 ? 'question' : 'questions'} from the bank.`);
+        }}
+      />
     </Modal>
   );
 }

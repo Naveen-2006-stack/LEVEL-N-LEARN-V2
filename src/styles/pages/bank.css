@@ -1,0 +1,24 @@
+/* Question bank, tags and sharing */
+.tag-input { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; padding: 6px 8px; border: var(--bw) solid var(--line); border-radius: var(--r-field); background: var(--paper); color: var(--ink); min-height: 44px; }
+.tag-input:focus-within { outline: var(--focus-w) solid var(--focus); outline-offset: var(--focus-offset); }
+.tag-input input { flex: 1 1 120px; min-width: 0; border: 0; background: transparent; color: inherit; font: inherit; padding: 6px 4px; outline: 0; }
+.tag-chip { display: inline-flex; align-items: center; gap: 4px; padding: 2px 4px 2px 10px; border: var(--bw-hair) solid var(--line); border-radius: var(--r-pill); background: var(--sheet); font-size: 14px; max-width: 100%; overflow-wrap: anywhere; }
+.tag-chip button { display: inline-flex; align-items: center; justify-content: center; min-width: 28px; min-height: 28px; border: 0; background: transparent; color: inherit; cursor: pointer; border-radius: var(--r-pill); font: inherit; }
+.tag-chip button:hover { color: var(--danger-text); }
+.tag-chip button:focus-visible { outline: var(--focus-w) solid var(--focus); outline-offset: 0; }
+.bank-filters { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; }
+.bank-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; max-height: 50vh; overflow: auto; }
+.bank-item { padding: 10px 12px; border: var(--bw-hair) solid var(--line); border-radius: var(--r-field); background: var(--paper); }
+.bank-item label { display: flex; gap: 10px; align-items: flex-start; cursor: pointer; min-width: 0; }
+.bank-item input[type="checkbox"] { width: 20px; height: 20px; flex: none; margin-top: 2px; }
+.bank-q { font-weight: 600; overflow-wrap: anywhere; }
+.bank-meta { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; color: var(--muted); font-size: 14px; }
+.share-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.share-item { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: space-between; padding: 8px 12px; border: var(--bw-hair) solid var(--line); border-radius: var(--r-field); }
+.share-item > span:first-child { overflow-wrap: anywhere; min-width: 0; }
+.share-form { display: grid; grid-template-columns: 1fr; gap: 10px; }
+@media (min-width: 560px) { .share-form { grid-template-columns: 1fr 160px auto; align-items: end; } }
+.dash-bank-filters { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; }
+.quiz-tags { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+.editor-meta-row { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 12px; }
+.quiz-actions { flex-wrap: wrap; }

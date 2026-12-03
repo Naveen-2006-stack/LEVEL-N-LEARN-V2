@@ -43,6 +43,17 @@ export const rateLimits = {
     },
   },
 
+  // Question bank search / duplicate / share management: keyed per authenticated user.
+  bank: {
+    ...limit(envInt('RATE_LIMIT_BANK_MAX', 60)),
+    keyGenerator(request) {
+      const header = request.headers?.authorization;
+      const token = header && header.startsWith('Bearer ') ? header.slice(7) : request.query?.token || request.body?.token;
+      const decoded = verifyAuthToken(token);
+      return decoded?.userId ? `bank:${decoded.userId}` : request.ip;
+    },
+  },
+
   // Question image uploads: per signed-in user (falls back to IP).
   upload: {
     ...limit(envInt('RATE_LIMIT_UPLOAD_MAX', 30)),

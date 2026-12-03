@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
-  Sparkles, Plus, Play, Pencil, Trash2, Search, ShieldAlert, BookOpen, RefreshCw, BarChart3,
+  Sparkles, Plus, Play, Pencil, Trash2, Search, ShieldAlert, BookOpen, RefreshCw, BarChart3, Copy, Share2,
 } from 'lucide-react';
 import authService from '../services/authService.js';
 import AppShell from './common/AppShell.jsx';
@@ -15,6 +15,8 @@ import AiFromFilePanel from './ai/AiFromFilePanel.jsx';
 import { saveAiSource } from './ai/aiSourceStore.js';
 import '../styles/globals.css';
 import '../styles/pages/dashboard.css';
+import '../styles/pages/bank.css';
+import ShareDialog from './bank/ShareDialog.jsx';
 
 /**
  * HostDashboard: the host workspace. Join a quiz with a PIN, create or generate
@@ -32,7 +34,11 @@ export function HostDashboard() {
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState('');
   const [search, setSearch] = useState('');
-  const [filter, setFilter] = useState('all'); // 'all' | 'mine'
+  const [filter, setFilter] = useState('all'); // 'all' | 'mine' | 'shared'
+  const [tagFilter, setTagFilter] = useState('');
+  const [courseFilter, setCourseFilter] = useState('');
+  const [shareTarget, setShareTarget] = useState(null);
+  const [duplicatingId, setDuplicatingId] = useState(null);
   const loadSeq = useRef(0);
 
   // Join
@@ -77,7 +83,7 @@ export function HostDashboard() {
     const ctrl = new AbortController();
     const timer = setTimeout(() => ctrl.abort(), 12000);
     try {
-      const res = await fetch('/api/quizzes', { signal: ctrl.signal });
+      const res = await fetch('/api/quizzes?limit=100', { signal: ctrl.signal, headers: token ? { Authorization: `Bearer ${token}` } : {} });
       const data = await res.json();
       if (seq !== loadSeq.current || !mounted.current) return; // a newer load superseded this one
       if (!res.ok || !data.success) throw new Error(data.error || `Request failed (${res.status})`);
@@ -89,23 +95,34 @@ export function HostDashboard() {
       clearTimeout(timer);
       if (seq === loadSeq.current && mounted.current) setLoading(false);
     }
-  }, []);
+  }, [token]);
 
   useEffect(() => { fetchQuizzes(); }, [fetchQuizzes]);
 
   const canManage = useCallback(
+    (q) => isSuperAdmin || (!!q.creator_id && q.creator_id === currentUser?.id) || q.shared_role === 'cohost',
+    [isSuperAdmin, currentUser?.id],
+  );
+  const isOwnerOrAdmin = useCallback(
     (q) => isSuperAdmin || (!!q.creator_id && q.creator_id === currentUser?.id),
     [isSuperAdmin, currentUser?.id],
   );
+  const canDuplicate = (q) => isOwnerOrAdmin(q) || !!q.shared_role;
+
+  const allTags = useMemo(() => Array.from(new Set(quizzes.flatMap((q) => q.tags || []))).sort(), [quizzes]);
+  const allCourses = useMemo(() => Array.from(new Set(quizzes.map((q) => q.course).filter(Boolean))).sort(), [quizzes]);
 
   const visible = useMemo(() => {
     const term = search.trim().toLowerCase();
     return quizzes.filter((q) => {
       if (filter === 'mine' && !(q.creator_id && q.creator_id === currentUser?.id)) return false;
+      if (filter === 'shared' && !q.shared_role) return false;
+      if (tagFilter && !(q.tags || []).includes(tagFilter)) return false;
+      if (courseFilter && q.course !== courseFilter) return false;
       if (!term) return true;
-      return `${q.title || ''} ${q.topic || ''}`.toLowerCase().includes(term);
+      return `${q.title || ''} ${q.topic || ''} ${q.course || ''} ${(q.tags || []).join(' ')}`.toLowerCase().includes(term);
     });
-  }, [quizzes, search, filter, currentUser?.id]);
+  }, [quizzes, search, filter, tagFilter, courseFilter, currentUser?.id]);
 
   // KPIs: only what the quiz list actually tells us.
   const totalQuestions = quizzes.reduce((n, q) => n + (Number(q.count) || 0), 0);
@@ -222,6 +239,27 @@ export function HostDashboard() {
     }
   };
 
+  /* ---- Duplicate ---- */
+  const handleDuplicate = async (quiz) => {
+    if (duplicatingId) return;
+    setDuplicatingId(quiz.id);
+    try {
+      const res = await fetch(`/api/quizzes/${quiz.id}/duplicate`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+        body: JSON.stringify({ token }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.success) throw new Error(data.error || 'unknown error');
+      toast.success(`Created "${data.data?.title || 'copy'}".`);
+      fetchQuizzes({ silent: true });
+    } catch (err) {
+      toast.error(`Could not duplicate the quiz: ${err.message}.`);
+    } finally {
+      if (mounted.current) setDuplicatingId(null);
+    }
+  };
+
   /* ---- Delete ---- */
   const confirmDelete = async () => {
     if (!deleteTarget || deletingRef.current) return;
@@ -313,6 +351,7 @@ export function HostDashboard() {
               <div className="dash-filter" role="group" aria-label="Filter quizzes">
                 <button type="button" aria-pressed={filter === 'all'} onClick={() => setFilter('all')}>All</button>
                 <button type="button" aria-pressed={filter === 'mine'} onClick={() => setFilter('mine')}>Mine</button>
+                <button type="button" aria-pressed={filter === 'shared'} onClick={() => setFilter('shared')}>Shared with me</button>
               </div>
             </div>
           </div>
@@ -326,6 +365,18 @@ export function HostDashboard() {
               onChange={(e) => setSearch(e.target.value)}
             />
           </div>
+          {(allTags.length > 0 || allCourses.length > 0) && (
+            <div className="dash-bank-filters">
+              <Select aria-label="Filter by course" value={courseFilter} onChange={(e) => setCourseFilter(e.target.value)}>
+                <option value="">All courses</option>
+                {allCourses.map((c) => <option key={c} value={c}>{c}</option>)}
+              </Select>
+              <Select aria-label="Filter by tag" value={tagFilter} onChange={(e) => setTagFilter(e.target.value)}>
+                <option value="">All tags</option>
+                {allTags.map((t) => <option key={t} value={t}>{t}</option>)}
+              </Select>
+            </div>
+          )}
 
           {loading && (
             <ul className="dash-grid" aria-busy="true" aria-label="Loading quizzes">
@@ -368,7 +419,7 @@ export function HostDashboard() {
                 title="No quizzes match"
                 description={filter === 'mine' ? 'You have not created any quizzes yet, or none match your search.' : 'Try a different word, or clear the search.'}
                 actionText="Clear search and filter"
-                onAction={() => { setSearch(''); setFilter('all'); }}
+                onAction={() => { setSearch(''); setFilter('all'); setTagFilter(''); setCourseFilter(''); }}
               />
             </Card>
           )}
@@ -386,7 +437,14 @@ export function HostDashboard() {
                         <div className="quiz-meta">
                           <span>{quiz.count ?? 0} {quiz.count === 1 ? 'question' : 'questions'}</span>
                           {quiz.topic && <Badge variant="neutral">{quiz.topic}</Badge>}
+                          {quiz.course && <Badge variant="neutral">{quiz.course}</Badge>}
+                          {quiz.shared_role && <Badge variant="brand">Shared with me</Badge>}
                         </div>
+                        {(quiz.tags || []).length > 0 && (
+                          <div className="quiz-tags">
+                            {quiz.tags.map((t) => <Badge key={t} variant="neutral">{t}</Badge>)}
+                          </div>
+                        )}
                       </div>
                       <div className="quiz-actions">
                         <Button
@@ -413,14 +471,37 @@ export function HostDashboard() {
                             >
                               Edit
                             </Button>
-                            <Button
-                              variant="ghost"
-                              className="btn-icon"
-                              icon={<Trash2 />}
-                              onClick={() => setDeleteTarget(quiz)}
-                              aria-label={`Delete ${quiz.title}`}
-                            />
                           </>
+                        )}
+                        {canDuplicate(quiz) && (
+                          <Button
+                            variant="ghost"
+                            className="btn-icon"
+                            icon={<Copy />}
+                            loading={duplicatingId === quiz.id}
+                            onClick={() => handleDuplicate(quiz)}
+                            aria-label={`Duplicate ${quiz.title}`}
+                            title="Duplicate"
+                          />
+                        )}
+                        {isOwnerOrAdmin(quiz) && quiz.id && !String(quiz.id).startsWith('q_') && (
+                          <Button
+                            variant="ghost"
+                            className="btn-icon"
+                            icon={<Share2 />}
+                            onClick={() => setShareTarget(quiz)}
+                            aria-label={`Share ${quiz.title}`}
+                            title="Share"
+                          />
+                        )}
+                        {isOwnerOrAdmin(quiz) && (
+                          <Button
+                            variant="ghost"
+                            className="btn-icon"
+                            icon={<Trash2 />}
+                            onClick={() => setDeleteTarget(quiz)}
+                            aria-label={`Delete ${quiz.title}`}
+                          />
                         )}
                       </div>
                     </Card>
@@ -483,6 +564,8 @@ export function HostDashboard() {
       >
         <p>"{deleteTarget?.title}" and its questions will be removed. This cannot be undone.</p>
       </Modal>
+
+      <ShareDialog open={!!shareTarget} onClose={() => setShareTarget(null)} quiz={shareTarget} token={token} />
 
       <QuizEditor
         isOpen={editorOpen}
