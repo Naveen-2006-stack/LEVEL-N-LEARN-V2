@@ -60,7 +60,7 @@ if (!process.env.VERCEL) {
 // admin seed: admins exist only in the database and are created or promoted
 // with `npm run seed:admin` (scripts/seed-admin.js).
 const SEED_TEST_ACCOUNTS = !(config.isProd || config.isVercel);
-const seedTestAccount = (key, value) => { if (SEED_TEST_ACCOUNTS) seedTestAccount(key, value); };
+const seedTestAccount = (key, value) => { if (SEED_TEST_ACCOUNTS) usersStore.seed(key, value); };
 
 const defaultStudentHash = {
   hash: '253b972f34108a3e72cee80af63484e82db33d66cebe79cd3034d4382495f5fb8295af16a689391f471b72dab9474874319a4252463bd0b11a6cf9778523bdc1',
