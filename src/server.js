@@ -10,6 +10,7 @@ import { config } from './config/env.js';
 import { supabase } from './config/supabase.js';
 import { quizRoutes } from './routes/quizRoutes.js';
 import { uploadRoutes } from './routes/uploadRoutes.js';
+import { adminRoutes } from './routes/adminRoutes.js';
 import { gameRoutes } from './routes/gameRoutes.js';
 import { checkRedisHealth, closeRedis, redisReady, getLiveRedisClient } from './config/redis.js';
 import { rateLimits } from './utils/rateLimits.js';
@@ -94,7 +95,7 @@ await server.register(fastifyCors, {
     if (!config.isProd && localOrigin.test(origin)) return cb(null, true);
     return cb(null, false);
   },
-  methods: ['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS'],
+  methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
   allowedHeaders: ['Content-Type', 'Authorization'],
   credentials: false,
   maxAge: 600,
@@ -224,6 +225,7 @@ server.setNotFoundHandler((request, reply) => {
 // 4. REST API Routes
 await server.register(quizRoutes, { prefix: '/api' });
 await server.register(uploadRoutes, { prefix: '/api' });
+await server.register(adminRoutes, { prefix: '/api' });
 await server.register(gameRoutes, { prefix: '/api' });
 
 // 6. Start server (only when run directly / self-hosted; Vercel imports the handler below)

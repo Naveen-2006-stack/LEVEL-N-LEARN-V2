@@ -122,7 +122,7 @@ test.describe('LevelNLearn Multiplayer Real-Time Engine & Live Arena', () => {
   test('Duplicate answer submissions are handled idempotently without error (E4)', async ({ request }) => {
     // 1. Create a live room
     const loginRes = await request.post('http://localhost:4000/api/auth/srmist-login', {
-      data: { email: 'quizsrm@gmail.com', password: 'adminpass' },
+      data: { email: 'scholar@srmist.edu.in', password: 'pass123' },
     });
     const login = await loginRes.json();
     const testPin = Math.floor(100000 + Math.random() * 900000).toString();
@@ -187,7 +187,7 @@ test.describe('LevelNLearn Multiplayer Real-Time Engine & Live Arena', () => {
 
   test('Tied scores are sorted deterministically on leaderboard by response speed (E5)', async ({ request }) => {
     const loginRes = await request.post('http://localhost:4000/api/auth/srmist-login', {
-      data: { email: 'quizsrm@gmail.com', password: 'adminpass' },
+      data: { email: 'scholar@srmist.edu.in', password: 'pass123' },
     });
     const login = await loginRes.json();
     const testPin = Math.floor(100000 + Math.random() * 900000).toString();

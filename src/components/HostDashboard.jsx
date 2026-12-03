@@ -60,7 +60,7 @@ export function HostDashboard() {
   const mounted = useRef(true);
   useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
 
-  const isSuperAdmin = currentUser?.email === 'quizsrm@gmail.com' || currentUser?.role === 'super_admin';
+  const isSuperAdmin = currentUser?.role === 'super_admin';
   const displayName = currentUser?.name
     || currentUser?.user_metadata?.full_name
     || (currentUser?.email ? currentUser.email.split('@')[0] : '');

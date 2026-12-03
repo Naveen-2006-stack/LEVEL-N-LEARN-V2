@@ -13,6 +13,20 @@ import { emailService } from '../services/emailService.js';
  * This is the ONLY source of truth for "who is making this request" --
  * client-supplied userId/hostId/creatorId fields are never trusted.
  */
+// @example.com is a test-only domain: never accepted in production.
+function isCampusEmail(cleanEmail) {
+  return cleanEmail.endsWith('@srmist.edu.in')
+    || (process.env.NODE_ENV !== 'production' && cleanEmail.endsWith('@example.com'));
+}
+
+// Admin rights are read from the database on every use, never from the 24h
+// session token, so removing someone's admin role takes effect immediately.
+async function isAdminAccount(decoded) {
+  if (!decoded?.userId || decoded.role !== 'super_admin') return false;
+  const { data } = await supabase.from('users').select('role').eq('id', decoded.userId).maybeSingle();
+  return data?.role === 'super_admin';
+}
+
 function getVerifiedIdentity(request) {
   const header = request.headers?.authorization;
   const headerToken = header && header.startsWith('Bearer ') ? header.slice(7) : null;
@@ -38,20 +52,19 @@ export const quizController = {
       }
 
       const cleanEmail = email.trim().toLowerCase();
-      const isSrmist = cleanEmail.endsWith('@srmist.edu.in');
-      const isSuperAdmin = cleanEmail === 'quizsrm@gmail.com';
-      // @example.com is a test-only domain: never accepted in production.
-      const isTestDomain = process.env.NODE_ENV !== 'production' && cleanEmail.endsWith('@example.com');
 
-      if (!isSrmist && !isSuperAdmin && !isTestDomain) {
+      // Query user profile (supports both email and username matching)
+      const user = await quizService.findUserByEmail(cleanEmail);
+
+      // Campus emails only. The one exception is an account an operator has
+      // already made an admin in the database (e.g. the seeded admin on a
+      // non-campus address); no email address grants a role by itself.
+      if (!isCampusEmail(cleanEmail) && !(user?.role === 'super_admin' && user.email === cleanEmail)) {
         return reply.code(403).send({
           success: false,
           error: 'Access Denied: Must be an official @srmist.edu.in campus email address.',
         });
       }
-
-      // Query user profile (supports both email and username matching)
-      const user = await quizService.findUserByEmail(cleanEmail);
 
       if (!user) {
         return reply.code(401).send({
@@ -85,7 +98,7 @@ export const quizController = {
       }
 
       const netId = cleanEmail.split('@')[0];
-      const role = user.role || (isSuperAdmin ? 'super_admin' : 'user');
+      const role = user.role || 'user';
       const token = signAuthToken({ userId: user.id, username: netId, role });
 
       return reply.code(200).send({
@@ -126,12 +139,9 @@ export const quizController = {
       }
 
       const cleanEmail = email.trim().toLowerCase();
-      const isSrmist = cleanEmail.endsWith('@srmist.edu.in');
-      const isSuperAdmin = cleanEmail === 'quizsrm@gmail.com';
-      // @example.com is a test-only domain: never accepted in production.
-      const isTestDomain = process.env.NODE_ENV !== 'production' && cleanEmail.endsWith('@example.com');
 
-      if (!isSrmist && !isSuperAdmin && !isTestDomain) {
+      // Self-registration is campus-only and always creates a plain 'user'.
+      if (!isCampusEmail(cleanEmail)) {
         return reply.code(403).send({
           success: false,
           error: 'Access Denied: Must be an official @srmist.edu.in campus email address.',
@@ -147,7 +157,6 @@ export const quizController = {
 
       // Cryptographically hash password
       const { hash, salt } = hashPassword(password);
-      const isSuper = cleanEmail === 'quizsrm@gmail.com';
 
       // Persist user record (handles both new and provisional records, rejects existing registered accounts)
       const newUser = await quizService.registerUser({
@@ -155,7 +164,7 @@ export const quizController = {
         email: cleanEmail,
         passwordHash: hash,
         salt,
-        role: isSuper ? 'super_admin' : 'user',
+        role: 'user',
       });
 
       // Return registration success (Notice: NO AUTH TOKEN returned to enforce clean sign-in verification)
@@ -461,7 +470,7 @@ export const quizController = {
 
       const decoded = getVerifiedIdentity(request);
       const isOwner = decoded && decoded.userId && quiz.creator_id === decoded.userId;
-      const isAdmin = decoded && decoded.role === 'super_admin';
+      const isAdmin = !isOwner && await isAdminAccount(decoded);
 
       const responseQuiz = (isOwner || isAdmin)
         ? quiz
@@ -500,8 +509,7 @@ export const quizController = {
       }
 
       const isOwner = owner.creator_id === decoded.userId;
-      const isAdmin = decoded.role === 'super_admin';
-      if (!isOwner && !isAdmin) {
+      if (!isOwner && !(await isAdminAccount(decoded))) {
         return reply.code(403).send({ success: false, error: 'You do not have permission to modify this quiz' });
       }
 
@@ -537,8 +545,7 @@ export const quizController = {
       }
 
       const isOwner = owner.creator_id === decoded.userId;
-      const isAdmin = decoded.role === 'super_admin';
-      if (!isOwner && !isAdmin) {
+      if (!isOwner && !(await isAdminAccount(decoded))) {
         return reply.code(403).send({ success: false, error: 'You do not have permission to delete this quiz' });
       }
 

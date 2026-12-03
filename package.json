@@ -14,7 +14,9 @@
     "test": "playwright test",
     "test:redis": "node scripts/test-redis.js",
     "test:fallback-store": "node scripts/test-fallback-store.js",
-    "test:multiplayer": "playwright test tests/multiplayer.spec.js"
+    "test:multiplayer": "playwright test tests/multiplayer.spec.js",
+    "seed:admin": "node scripts/seed-admin.js",
+    "test:admin": "node tests/unit/admin-api.test.mjs"
   },
   "dependencies": {
     "@fastify/cors": "^10.0.1",

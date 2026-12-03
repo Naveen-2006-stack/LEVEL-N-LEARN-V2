@@ -23,7 +23,7 @@ function RequireAuth({ children }) {
 
 /**
  * RequireAdmin Wrapper Component
- * Requires super_admin role or quizsrm@gmail.com, otherwise redirects to /dashboard.
+ * Requires the super_admin role, otherwise redirects to /dashboard.
  */
 function RequireAdmin({ children }) {
   const currentUser = authService.getCurrentUser();
@@ -32,9 +32,7 @@ function RequireAdmin({ children }) {
     return <Navigate to="/" replace />;
   }
 
-  const isSuperAdmin =
-    currentUser?.email === 'quizsrm@gmail.com' ||
-    currentUser?.role === 'super_admin';
+  const isSuperAdmin = currentUser?.role === 'super_admin';
 
   if (!isSuperAdmin) {
     return <Navigate to="/dashboard" replace />;
