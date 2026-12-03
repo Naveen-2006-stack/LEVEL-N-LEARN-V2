@@ -18,7 +18,7 @@ test.describe('LevelNLearn SRMIST Campus Authentication Suite', () => {
     await page.fill('input[type="password"]', 'secret123');
 
     // Verify warning badge appears
-    await expect(page.locator('text=Must be an official @srmist.edu.in address')).toBeVisible();
+    await expect(page.locator('text=Use your official @srmist.edu.in email address.')).toBeVisible();
 
     // Verify submit button is disabled
     const submitBtn = page.locator('button:has-text("Sign In & Continue")');
@@ -37,7 +37,8 @@ test.describe('LevelNLearn SRMIST Campus Authentication Suite', () => {
     await page.click('button:has-text("Sign In & Continue")');
 
     // Verify error alert appears
-    await expect(page.locator('text=Invalid email or password.')).toBeVisible();
+    // Login hits Supabase first; without reachable Supabase the 401 takes ~7s
+    await expect(page.getByText('Invalid email or password.')).toBeVisible({ timeout: 20000 });
 
     // Verify dashboard is NOT displayed and URL remains on landing page
     expect(page.url()).not.toContain('/dashboard');
@@ -58,7 +59,8 @@ test.describe('LevelNLearn SRMIST Campus Authentication Suite', () => {
     await page.click('button:has-text("Sign In & Continue")');
 
     // Verify error alert appears
-    await expect(page.locator('text=Invalid email or password.')).toBeVisible();
+    // Login hits Supabase first; without reachable Supabase the 401 takes ~7s
+    await expect(page.getByText('Invalid email or password.')).toBeVisible({ timeout: 20000 });
     expect(page.url()).not.toContain('/dashboard');
   });
 
@@ -70,15 +72,15 @@ test.describe('LevelNLearn SRMIST Campus Authentication Suite', () => {
     await page.fill('input[type="email"]', 'student123@srmist.edu.in');
     await page.fill('input[type="password"]', 'pass1234');
 
-    // Verify verified badge appears
-    await expect(page.locator('text=Verified Campus Credential')).toBeVisible();
+    // A valid campus email enables submit
+    await expect(page.locator('button:has-text("Sign In & Continue")')).toBeEnabled();
 
     // Submit form
     await page.click('button:has-text("Sign In & Continue")');
 
     // Should navigate to dashboard
     await page.waitForURL('**/dashboard');
-    await expect(page.locator('text=Welcome back')).toBeVisible();
+    await expect(page.getByRole('heading', { name: /Welcome back/ })).toBeVisible();
     await expect(page.getByText('student123@srmist.edu.in').first()).toBeVisible();
 
     // Verify token exists in localStorage
@@ -98,8 +100,9 @@ test.describe('LevelNLearn SRMIST Campus Authentication Suite', () => {
 
     // Should navigate to admin console
     await page.waitForURL('**/admin-console');
-    await expect(page.locator('text=Super Admin Console')).toBeVisible();
-    await expect(page.locator('text=System Metrics')).toBeVisible();
+    await expect(page.getByRole('heading', { level: 1, name: 'Admin console' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Feedback inbox' })).toBeVisible();
+    await expect(page.getByRole('tab', { name: 'Accounts' })).toBeVisible();
   });
 
   test('User registration creates account, prompts for login, and does NOT auto-login', async ({ page }) => {
@@ -117,7 +120,7 @@ test.describe('LevelNLearn SRMIST Campus Authentication Suite', () => {
     await page.click('button:has-text("Create Campus Account")');
 
     // Verify success banner appears and tab switches to Sign In (does not auto-redirect to /dashboard)
-    await expect(page.locator('text=Campus account created!')).toBeVisible();
+    await expect(page.locator('text=Campus account created')).toBeVisible();
     expect(page.url()).not.toContain('/dashboard');
 
     // Verify localStorage has NOT been populated with an unauthenticated session
@@ -130,7 +133,7 @@ test.describe('LevelNLearn SRMIST Campus Authentication Suite', () => {
 
     // Successfully navigates to dashboard after proper sign in
     await page.waitForURL('**/dashboard');
-    await expect(page.locator('text=Welcome back')).toBeVisible();
+    await expect(page.getByRole('heading', { name: /Welcome back/ })).toBeVisible();
   });
 
   test('User can sign out cleanly and return to landing page', async ({ page }) => {
@@ -140,13 +143,14 @@ test.describe('LevelNLearn SRMIST Campus Authentication Suite', () => {
     await page.click('button:has-text("Sign In & Continue")');
 
     await page.waitForURL('**/dashboard');
-    await expect(page.locator('text=Sign Out')).toBeVisible();
+    // Sign out lives in the account menu
+    await expect(page.locator('.account-trigger')).toBeVisible();
 
-    // Click Sign Out
-    await page.locator('button:has-text("Sign Out")').first().click();
+    await page.locator('.account-trigger').click();
+    await page.getByRole('menuitem', { name: 'Sign out' }).click();
 
     // Redirects to landing page
     await page.waitForURL('**/');
-    await expect(page.locator('text=Learn. Quiz.')).toBeVisible();
+    await expect(page.getByRole('heading', { level: 1, name: /Join a quiz with a PIN/ })).toBeVisible();
   });
 });

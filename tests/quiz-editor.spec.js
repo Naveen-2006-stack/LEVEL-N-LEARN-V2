@@ -23,17 +23,17 @@ test.describe('SRMIST Campus Gateway — Comprehensive Quiz Editing Suite', () =
     await page.locator('input[type="password"]').nth(1).fill(testPassword);
     await page.click('button:has-text("Create Campus Account")');
 
-    await expect(page.locator('text=Campus account created!')).toBeVisible();
+    await expect(page.locator('text=Campus account created')).toBeVisible();
     await page.fill('input[type="password"]', testPassword);
     await page.click('button:has-text("Sign In & Continue")');
 
     await page.waitForURL('**/dashboard');
-    await expect(page.locator('text=Welcome back')).toBeVisible();
+    await expect(page.getByRole('heading', { name: /Welcome back/ })).toBeVisible();
 
     // 2. Click "New Manual Quiz" button
     await page.click('#create-manual-quiz-btn');
     await page.waitForSelector('#quiz-editor-title-input');
-    await expect(page.locator('text=Create Manual Quiz')).toBeVisible();
+    await expect(page.getByText('Create Manual Quiz').first()).toBeVisible();
 
     // 3. Fill Manual Quiz
     const quizTitle = `Compiler Architecture ${Date.now()}`;
@@ -60,7 +60,7 @@ test.describe('SRMIST Campus Gateway — Comprehensive Quiz Editing Suite', () =
     await page.click('button:has-text("Paste URL")');
     await page.fill('input[placeholder="Paste image URL (https://...)"]', 'https://images.unsplash.com/photo-1518770660439-4636190af475?w=500');
     await page.click('button:has-text("Apply")');
-    await expect(page.locator('text=Attached Image')).toBeVisible();
+    await expect(page.getByText('Attached Image').first()).toBeVisible();
 
     // 4. Save Quiz
     await page.click('#quiz-editor-save-btn');
@@ -82,13 +82,13 @@ test.describe('SRMIST Campus Gateway — Comprehensive Quiz Editing Suite', () =
 
     // 7. Verify Quiz Editor Opens with EXISTING Data
     await page.waitForSelector('#quiz-editor-title-input');
-    await expect(page.locator('text=Edit Quiz')).toBeVisible();
+    await expect(page.getByText('Edit Quiz').first()).toBeVisible();
     await expect(page.locator('#quiz-editor-title-input')).toHaveValue(quizTitle);
     await expect(page.locator('#quiz-editor-desc-input')).toHaveValue('Lexical analysis, AST parsing and IR optimization');
 
     // Verify existing question and image are loaded
     await expect(page.locator('input[value="What phase produces the Abstract Syntax Tree (AST)?"]')).toBeVisible();
-    await expect(page.locator('text=Attached Image')).toBeVisible();
+    await expect(page.getByText('Attached Image').first()).toBeVisible();
 
     // 8. Modify Quiz: Update Title and Add Question 2
     const updatedTitle = `${quizTitle} (V2 Enhanced)`;
@@ -96,7 +96,7 @@ test.describe('SRMIST Campus Gateway — Comprehensive Quiz Editing Suite', () =
 
     // Click "Add Question"
     await page.click('#add-question-btn');
-    await expect(page.locator('text=Question 2')).toBeVisible();
+    await expect(page.getByRole('button', { name: /^Question 2:/ })).toBeVisible();
 
     // Fill Question 2
     const q2Input = page.locator('input[placeholder="Enter statement for Question 2..."]');
@@ -120,6 +120,6 @@ test.describe('SRMIST Campus Gateway — Comprehensive Quiz Editing Suite', () =
     // 10. Verify Updated Quiz Title and Question Count (2 Questions) in Dashboard
     await expect(page.locator(`h3:has-text("${updatedTitle}")`)).toBeVisible();
     const updatedQuizCard = page.locator(`[data-testid^="quiz-card-"]:has-text("${updatedTitle}")`);
-    await expect(updatedQuizCard.locator('text=2 Questions')).toBeVisible();
+    await expect(updatedQuizCard.getByText('2 questions')).toBeVisible();
   });
 });

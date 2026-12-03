@@ -1,6 +1,8 @@
 import { test, expect } from '@playwright/test';
 
 test.describe('LevelNLearn Multiplayer Real-Time Engine & Live Arena', () => {
+  // Supabase is unreachable in dev: persistence calls fall back after ~7s each, so allow extra time.
+  test.describe.configure({ timeout: 120000 });
   let hostContext, player1Context, player2Context;
   let hostPage, player1Page, player2Page;
   
@@ -26,7 +28,7 @@ test.describe('LevelNLearn Multiplayer Real-Time Engine & Live Arena', () => {
   test('Host creates live room and players join via 6-digit PIN', async () => {
     // 1. Host logs in
     await hostPage.goto(BASE_URL);
-    await hostPage.click('button:has-text("Sign In")');
+    await hostPage.click('#nav-signin-btn');
     await hostPage.waitForSelector('input[type="email"]');
     
     await hostPage.fill('input[type="email"]', 'hostuser@srmist.edu.in');
@@ -52,7 +54,8 @@ test.describe('LevelNLearn Multiplayer Real-Time Engine & Live Arena', () => {
 
     // 2. Player 1 joins using 6-Digit PIN
     await player1Page.goto(BASE_URL);
-    await player1Page.fill('input[placeholder="ENTER 6-DIGIT PIN"]', pin);
+    await player1Page.locator('.pin-box').first().click();
+    await player1Page.keyboard.type(pin);
     await player1Page.click('button:has-text("Join")');
     
     // Auth drawer triggers on Quick Join for unauthenticated player
@@ -63,6 +66,7 @@ test.describe('LevelNLearn Multiplayer Real-Time Engine & Live Arena', () => {
     
     // Wait for Arena route for Player 1
     await player1Page.waitForURL('**/arena/*');
+    await player1Page.getByRole('button', { name: 'Join game' }).click(); // lobby-identity step
 
     // Verify player 1 sees Lobby but NO host controls
     await expect(player1Page.locator('text=Waiting for Host to Launch')).toBeVisible();
@@ -70,7 +74,8 @@ test.describe('LevelNLearn Multiplayer Real-Time Engine & Live Arena', () => {
 
     // 3. Player 2 joins
     await player2Page.goto(BASE_URL);
-    await player2Page.fill('input[placeholder="ENTER 6-DIGIT PIN"]', pin);
+    await player2Page.locator('.pin-box').first().click();
+    await player2Page.keyboard.type(pin);
     await player2Page.click('button:has-text("Join")');
     
     await player2Page.waitForSelector('input[type="email"]');
@@ -79,6 +84,7 @@ test.describe('LevelNLearn Multiplayer Real-Time Engine & Live Arena', () => {
     await player2Page.click('button:has-text("Sign In & Continue")');
     
     await player2Page.waitForURL('**/arena/*');
+    await player2Page.getByRole('button', { name: 'Join game' }).click(); // lobby-identity step
 
     // Allow WebSocket synchronization
     await hostPage.waitForTimeout(1000);

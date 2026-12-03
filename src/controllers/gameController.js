@@ -104,6 +104,7 @@ export const gameController = {
         await broadcastToRoom(trimmedPin, 'game_started', {
           status: result.status,
           currentQuestionIndex: result.currentQuestionIndex,
+          timeLimitSeconds: result.timeLimitSeconds,
           message: 'Game started by host'
         });
         return reply.send({ success: true });
@@ -112,6 +113,7 @@ export const gameController = {
         await broadcastToRoom(trimmedPin, 'question_active', {
           status: result.status,
           currentQuestionIndex: result.currentQuestionIndex,
+          timeLimitSeconds: result.timeLimitSeconds,
           message: 'Next question is active'
         });
         return reply.send({ success: true });
@@ -123,6 +125,10 @@ export const gameController = {
         const lb = await gameEngineService.getLeaderboard(trimmedPin);
         await broadcastToRoom(trimmedPin, 'leaderboard_update', { leaderboard: lb, teamBoard: await gameEngineService.getTeamBoard(trimmedPin, lb) });
         return reply.send({ success: true, data: snap });
+      } else if (actionType === 'set_sound') {
+        const result = await gameEngineService.setRoomSound(trimmedPin, hostId, request.body?.value === true);
+        await broadcastToRoom(trimmedPin, 'room_settings', { sound: result.sound });
+        return reply.send({ success: true, sound: result.sound });
       } else {
         return reply.code(400).send({ error: 'Unknown host action type' });
       }
@@ -146,6 +152,25 @@ export const gameController = {
       return reply.send({ success: true, data: { leaderboard, teamBoard: await gameEngineService.getTeamBoard(pin, leaderboard) } });
     } catch (err) {
       return reply.code(500).send({ error: `Failed to load leaderboard: ${err.message}` });
+    }
+  },
+
+  // Host-only aggregate answer counts for the current question (projector view).
+  hostStats: async (request, reply) => {
+    try {
+      const { roomPin, token } = request.body || {};
+      if (!roomPin || typeof roomPin !== 'string' || !roomPin.trim()) {
+        return reply.code(400).send({ error: 'Room PIN is required and cannot be empty' });
+      }
+      const decoded = verifyAuthToken(token);
+      if (!decoded || !decoded.userId) {
+        return reply.code(401).send({ error: 'Unauthorized: Invalid or missing host session token' });
+      }
+      const stats = await gameEngineService.getHostStats(roomPin.trim(), decoded.userId);
+      return reply.send({ success: true, data: stats });
+    } catch (err) {
+      const isAuthErr = err.message?.includes('Unauthorized') || err.message?.includes('invalid room');
+      return reply.code(isAuthErr ? 403 : 500).send({ error: `Failed to load stats: ${err.message}` });
     }
   },
 

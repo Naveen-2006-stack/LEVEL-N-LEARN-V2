@@ -10,10 +10,27 @@ import { supabase, supabaseConfigured } from '../lib/supabaseClient.js';
 import {
   Alert, Avatar, Button, Skeleton, Modal, AnswerOption, TimerRing, ProgressBar, EmptyState,
 } from './common/UIComponents.jsx';
+import LobbyIdentity, { AvatarBadge } from './arena/LobbyIdentity.jsx'; // lobby-identity
+import { TeamsPanel, TeamBoard } from './arena/TeamsPanel.jsx'; // lobby-identity
+import { defaultNickname, defaultAvatar } from '../shared/avatars.js'; // lobby-identity
 import '../styles/globals.css';
 import '../styles/pages/arena.css';
+// --- projector / QR / sound (feature) ---
+import { Presentation } from 'lucide-react';
+import QrJoin from './arena/QrJoin.jsx';
+import ProjectorView from './arena/ProjectorView.jsx';
+import SoundControls from './arena/SoundControls.jsx';
+import { useArenaSound } from '../hooks/useArenaSound.js';
+import { useHostStats } from '../hooks/useHostStats.js';
+// --- end projector / QR / sound ---
 
-const QUESTION_SECONDS = 15;
+// Fallback round length when a question carries no time_limit_seconds
+// (matches the server default in quizService.normalizeTimeLimit).
+const DEFAULT_QUESTION_SECONDS = 20;
+const limitSecondsOf = (value) => {
+  const n = Math.round(Number(value));
+  return Number.isFinite(n) && n > 0 ? Math.min(300, Math.max(5, n)) : DEFAULT_QUESTION_SECONDS;
+};
 const MAX_RETRIES = 6;
 const LETTERS = ['A', 'B', 'C', 'D'];
 const CONFETTI_COLORS = ['var(--av-1)', 'var(--av-2)', 'var(--av-3)', 'var(--av-4)', 'var(--av-5)', 'var(--av-6)'];
@@ -34,6 +51,7 @@ function Leaderboard({ leaderboard, myId, myName }) {
   const row = (p, idx) => (
     <li key={p.playerId || `${p.username}-${idx}`} className={`board-row${isMe(p) ? ' is-me' : ''}`} aria-current={isMe(p) ? 'true' : undefined}>
       <span className="rank">{idx + 1}</span>
+      {p.avatar && <AvatarBadge avatar={p.avatar} size={24} />}
       <span className="name" title={p.username}>{isMe(p) ? 'You' : displayName(p.username)}</span>
       {p.hasViolation && <span className="flag">Flagged</span>}
       <span className="pts">{p.score}</span>
@@ -76,7 +94,7 @@ function Podium({ leaderboard, myId, myName }) {
         const p = top[i];
         return (
           <div key={p.playerId || i} role="listitem" className={`podium-col p${i + 1}${isMe(p) ? ' is-me' : ''}`}>
-            <Avatar name={p.username} size={44} />
+            {p.avatar ? <AvatarBadge avatar={p.avatar} size={44} /> : <Avatar name={p.username} size={44} />}
             <div className="who" title={p.username}>{isMe(p) ? 'You' : displayName(p.username)}</div>
             <div className="score">{p.score} pts</div>
             <div className="podium-block" aria-label={`Place ${i + 1}`}>{i + 1}</div>
@@ -108,6 +126,9 @@ export function Arena({ roomPin, onStatusChange }) {
   const [gameState, setGameState] = useState({ status: 'connecting', currentQuestionIndex: 0, questions: [], hostId: null });
   const [players, setPlayers] = useState({});
   const [leaderboard, setLeaderboard] = useState([]);
+  const [profiles, setProfiles] = useState({}); // lobby-identity
+  const [teamCount, setTeamCount] = useState(0);
+  const [teamBoard, setTeamBoard] = useState([]);
   const [playerId, setPlayerId] = useState(null);
 
   const [hasAnswered, setHasAnswered] = useState(false);
@@ -119,10 +140,14 @@ export function Arena({ roomPin, onStatusChange }) {
   const [streak, setStreak] = useState(0);
   const [ap, setAp] = useState(0);
   const [streakMessage, setStreakMessage] = useState('');
-  const [timeLeft, setTimeLeft] = useState(QUESTION_SECONDS);
+  const [timeLeft, setTimeLeft] = useState(DEFAULT_QUESTION_SECONDS);
+  const [questionSeconds, setQuestionSeconds] = useState(DEFAULT_QUESTION_SECONDS);
+  const limitMsRef = useRef(DEFAULT_QUESTION_SECONDS * 1000);
+  const questionsRef = useRef([]);
   const [rankStart, setRankStart] = useState(null);
   const [exitOpen, setExitOpen] = useState(false);
   const [hostBusy, setHostBusy] = useState(false);
+  const [projector, setProjector] = useState(false); // projector / QR / sound
 
   // Mutable mirrors so timers/handlers never read stale state.
   const channelRef = useRef(null);
@@ -150,12 +175,28 @@ export function Arena({ roomPin, onStatusChange }) {
     try { sessionStorage.setItem(sessionStorageKey, JSON.stringify({ playerId: pId, playerToken: pToken })); } catch (e) { /* storage unavailable */ }
   };
 
+  // lobby-identity: nickname/avatar chosen for this room, kept for the tab session
+  const identityStorageKey = `arena_identity_${roomPin}`;
+  const loadStoredIdentity = () => {
+    try {
+      const raw = sessionStorage.getItem(identityStorageKey);
+      return raw ? JSON.parse(raw) : null;
+    } catch (e) { return null; }
+  };
+  const submitIdentity = (identity) => {
+    try { sessionStorage.setItem(identityStorageKey, JSON.stringify(identity)); } catch (e) { /* storage unavailable */ }
+    setRetryNonce((n) => n + 1);
+  };
+  const setTeamsAction = (count) => hostAction('/api/game/host-action', { actionType: 'set_teams', teamCount: count }, 'Could not change teams.');
+  const moveToTeam = (pid, team) => hostAction('/api/game/host-action', { actionType: 'move_player', playerId: pid, team }, 'Could not move that player.');
+
   const isHost = useMemo(() => {
     // Host controls only appear when the server says this account owns the room (host_id match).
     return Boolean(userId && gameState?.hostId && gameState.hostId === userId);
   }, [userId, gameState?.hostId]);
   isHostRef.current = isHost;
   questionIndexRef.current = gameState.currentQuestionIndex;
+  questionsRef.current = gameState.questions || questionsRef.current;
   leaderboardRef.current = leaderboard;
   playerIdRef.current = playerId;
 
@@ -202,7 +243,7 @@ export function Arena({ roomPin, onStatusChange }) {
       playerToken: playerTokenRef.current,
       questionIndex: questionIndexRef.current,
       selectedOption: -1,
-      responseTimeMs: QUESTION_SECONDS * 1000,
+      responseTimeMs: limitMsRef.current,
     }).then((res) => res.json()).then((data) => {
       if (data?.success) applyAnswerResult(data, true);
       else setAnswerFeedback({ isCorrect: false, pointsAwarded: 0, correctOption: null, timedOut: true });
@@ -211,13 +252,21 @@ export function Arena({ roomPin, onStatusChange }) {
     });
   }, [roomPin, postJson, applyAnswerResult]);
 
-  const startTimer = useCallback((questionIndex) => {
+  // limitSeconds: the question's own time limit (falls back to the cached
+  // question list, then the default). remainingMs: server-reported time left,
+  // used when (re)joining mid-question so the countdown is not reset.
+  const startTimer = useCallback((questionIndex, limitSeconds, remainingMs) => {
     stopTimer();
     timerQuestionRef.current = questionIndex;
-    startedAtRef.current = Date.now();
-    setTimeLeft(QUESTION_SECONDS);
+    const seconds = limitSecondsOf(limitSeconds ?? questionsRef.current?.[questionIndex]?.time_limit_seconds);
+    const limitMs = seconds * 1000;
+    limitMsRef.current = limitMs;
+    setQuestionSeconds(seconds);
+    const left = Number.isFinite(remainingMs) ? Math.min(limitMs, Math.max(0, remainingMs)) : limitMs;
+    startedAtRef.current = Date.now() - (limitMs - left);
+    setTimeLeft(Math.ceil(left / 1000));
     timerRef.current = setInterval(() => {
-      const remaining = Math.max(0, Math.ceil((QUESTION_SECONDS * 1000 - (Date.now() - startedAtRef.current)) / 1000));
+      const remaining = Math.max(0, Math.ceil((limitMsRef.current - (Date.now() - startedAtRef.current)) / 1000));
       setTimeLeft(remaining);
       if (remaining <= 0) {
         stopTimer();
@@ -251,12 +300,16 @@ export function Arena({ roomPin, onStatusChange }) {
           storePlayerSession(data.playerId, data.playerToken);
         }
         setPlayers(data.activePlayers || {});
+        setProfiles(data.profiles || {}); // lobby-identity
+        setTeamCount(data.teamCount || 0);
         setGameState(data.gameState);
+        if (Array.isArray(data.gameState?.questions)) questionsRef.current = data.gameState.questions;
         if (data.gameState?.status === 'active') {
           const idx = data.gameState.currentQuestionIndex || 0;
           if (timerQuestionRef.current !== idx || !timerRef.current) {
             if (timerQuestionRef.current !== idx) resetQuestionState();
-            startTimer(idx);
+            const rem = data.gameState.remainingMs;
+            startTimer(idx, undefined, typeof rem === 'number' ? rem : undefined);
           }
         } else if (data.gameState?.status === 'completed') {
           stopTimer();
@@ -265,13 +318,23 @@ export function Arena({ roomPin, onStatusChange }) {
       }
       case 'player_joined':
         setPlayers(data.activePlayers || {});
+        if (data.profiles) setProfiles(data.profiles); // lobby-identity
+        if (data.teamCount !== undefined) setTeamCount(data.teamCount);
+        break;
+      case 'lobby_update': // lobby-identity: host changed teams
+        setPlayers(data.players || {});
+        setProfiles(data.profiles || {});
+        setTeamCount(data.teamCount || 0);
         break;
       case 'game_started':
       case 'question_active':
         setGameState((prev) => ({ ...prev, status: data.status, currentQuestionIndex: data.currentQuestionIndex }));
         resetQuestionState();
         setRankStart(null);
-        startTimer(data.currentQuestionIndex);
+        startTimer(data.currentQuestionIndex, data.timeLimitSeconds);
+        break;
+      case 'room_settings':
+        setGameState((prev) => ({ ...prev, sound: !!data.sound }));
         break;
       case 'answer_result':
         // Room-wide broadcast: ignore other players' results. The player's own
@@ -279,10 +342,12 @@ export function Arena({ roomPin, onStatusChange }) {
         break;
       case 'leaderboard_update':
         setLeaderboard(data.leaderboard || []);
+        setTeamBoard(data.teamBoard || []); // lobby-identity
         break;
       case 'game_over':
         setGameState((prev) => ({ ...prev, status: 'completed' }));
         setLeaderboard(data.finalLeaderboard || []);
+        setTeamBoard(data.teamBoard || []); // lobby-identity
         stopTimer();
         break;
       case 'kicked':
@@ -339,7 +404,20 @@ export function Arena({ roomPin, onStatusChange }) {
 
     const join = async (attempt) => {
       const stored = loadStoredPlayerSession();
+      const identity = loadStoredIdentity(); // lobby-identity
       try {
+        // lobby-identity: a new player picks nickname + avatar before joining (host is exempt)
+        if (!stored?.playerToken && !identity) {
+          const probeRes = await postJson('/api/game/join', { roomPin, username, userId, token: userToken, probe: true });
+          let probe = null;
+          try { probe = await probeRes.json(); } catch (e) { /* ignore */ }
+          if (cancelled) return;
+          if (probe?.success && probe.data?.needsIdentity) {
+            setRetryInfo(null);
+            setConnectionState('IDENTITY');
+            return;
+          }
+        }
         const res = await postJson('/api/game/join', {
           roomPin,
           username,
@@ -347,6 +425,8 @@ export function Arena({ roomPin, onStatusChange }) {
           token: userToken,
           rejoinPlayerId: stored?.playerId,
           rejoinToken: stored?.playerToken,
+          nickname: identity?.nickname,
+          avatar: identity?.avatar,
         });
         let data = null;
         try { data = await res.json(); } catch (e) { /* non-JSON error body */ }
@@ -430,7 +510,7 @@ export function Arena({ roomPin, onStatusChange }) {
   const submitAnswer = useCallback((optionIndex) => {
     if (answeredRef.current || isHostRef.current || !playerTokenRef.current) return;
     const elapsed = Date.now() - startedAtRef.current;
-    if (elapsed >= QUESTION_SECONDS * 1000) return;
+    if (elapsed >= limitMsRef.current) return;
     answeredRef.current = true;
     setHasAnswered(true);
     setSelectedOption(optionIndex);
@@ -440,13 +520,13 @@ export function Arena({ roomPin, onStatusChange }) {
       playerToken: playerTokenRef.current,
       questionIndex: questionIndexRef.current,
       selectedOption: optionIndex,
-      responseTimeMs: Math.max(0, Math.min(QUESTION_SECONDS * 1000, elapsed)),
+      responseTimeMs: Math.max(0, Math.min(limitMsRef.current, elapsed)),
     }).then((res) => res.json()).then((data) => {
       if (data?.success) applyAnswerResult(data);
       else throw new Error(data?.error || 'Answer was not accepted.');
     }).catch((err) => {
       // Let the player try again if the request never landed and time remains.
-      if (Date.now() - startedAtRef.current < QUESTION_SECONDS * 1000) {
+      if (Date.now() - startedAtRef.current < limitMsRef.current) {
         answeredRef.current = false;
         setHasAnswered(false);
         setSelectedOption(null);
@@ -506,6 +586,20 @@ export function Arena({ roomPin, onStatusChange }) {
     return () => window.removeEventListener('keydown', onKey);
   }, [canAnswer, optionCount, submitAnswer]);
 
+  /* ---------- projector / QR / sound ---------- */
+  const soundRoom = !!gameState.sound;
+  const soundCtl = useArenaSound({ roomEnabled: soundRoom, status: gameState.status, timeLeft, feedback: answerFeedback, isHost });
+  const hostStats = useHostStats({ enabled: isHost && projector && gameState.status === 'active', roomPin, token: userToken, questionIndex: gameState.currentQuestionIndex, timeLeft });
+  const hostToggleSound = async () => {
+    soundCtl.unlock();
+    setHostError('');
+    try {
+      const res = await postJson('/api/game/host-action', { roomPin, token: userToken, actionType: 'set_sound', value: !soundRoom });
+      if (res.ok) setGameState((prev) => ({ ...prev, sound: !soundRoom }));
+      else setHostError('Could not change the sound setting.');
+    } catch (e) { setHostError('Could not change the sound setting.'); }
+  };
+
   /* ---------- screens ---------- */
   const statusState = connectionState === 'CONNECTED' ? '' : connectionState === 'CONNECTING' || connectionState === 'RECONNECTING' ? 'is-warn' : 'is-bad';
   const statusLabel = connectionState === 'CONNECTED' ? 'Connected' : connectionState === 'CONNECTING' ? 'Connecting' : connectionState === 'RECONNECTING' ? 'Reconnecting' : 'Offline';
@@ -514,6 +608,10 @@ export function Arena({ roomPin, onStatusChange }) {
     <div className="arena-bar">
       <Button variant="secondary" size="sm" icon={<ArrowLeft />} onClick={() => setExitOpen(true)}>Exit</Button>
       <span className="arena-pin">Live room PIN: <b>{roomPin}</b></span>
+      <span className="arena-bar-tools">
+        <SoundControls isHost={isHost} roomEnabled={soundRoom} onToggleRoom={hostToggleSound} busy={hostBusy} muted={soundCtl.muted} onToggleMute={soundCtl.toggleMute} />
+        {isHost && <Button size="sm" variant="secondary" icon={<Presentation />} onClick={() => setProjector(true)} id="projector-toggle-btn">Projector mode</Button>}
+      </span>
       <span className={`arena-status ${statusState}`} role="status"><i aria-hidden="true" /><span>{statusLabel}</span></span>
     </div>
   );
@@ -542,6 +640,13 @@ export function Arena({ roomPin, onStatusChange }) {
         {body}
       </div>
       {exitModal}
+      {isHost && projector && (
+        <ProjectorView
+          pin={roomPin} status={status} players={players} question={currentQuestion}
+          questionIndex={gameState.currentQuestionIndex} total={totalQuestions} timeLeft={timeLeft}
+          totalSeconds={QUESTION_SECONDS} stats={hostStats} leaderboard={leaderboard} onClose={() => setProjector(false)}
+        />
+      )}
     </div>
   );
 
@@ -557,6 +662,19 @@ export function Arena({ roomPin, onStatusChange }) {
           The realtime service settings (VITE_SUPABASE_URL and VITE_SUPABASE_PUBLISHABLE_KEY) are not configured for this site. Tell the site administrator.
         </Alert>
         {goDashboard}
+      </div>,
+    );
+  }
+
+  if (connectionState === 'IDENTITY') { // lobby-identity
+    const cu = authService.getCurrentUser();
+    return frame(
+      <div className="arena-center">
+        <LobbyIdentity
+          defaultName={defaultNickname({ fullName: cu?.name || cu?.full_name, email: username })}
+          initialAvatar={defaultAvatar(username)}
+          onSubmit={submitIdentity}
+        />
       </div>,
     );
   }
@@ -621,6 +739,7 @@ export function Arena({ roomPin, onStatusChange }) {
   /* Lobby */
   if (status === 'lobby' || status === 'connecting') {
     const names = Object.values(players);
+    const myProfile = profiles[playerId] || {}; // lobby-identity
     const playerCount = names.length;
     const myName = displayName(username);
     return frame(
@@ -632,22 +751,24 @@ export function Arena({ roomPin, onStatusChange }) {
             <h1>Waiting for host to launch</h1>
             <p>Share this PIN so players can join.</p>
             <div className="arena-pin-big" aria-label={`Room PIN ${roomPin}`}>{roomPin}</div>
+            <QrJoin pin={roomPin} />
           </>
         ) : (
           <>
             <h1>You&rsquo;re in</h1>
-            <div className="arena-chip"><Avatar name={username} size={32} /><span>{myName}</span></div>
+            <div className="arena-chip">{myProfile.avatar ? <AvatarBadge avatar={myProfile.avatar} size={32} /> : <Avatar name={username} size={32} />}<span>{myProfile.nickname || myName}</span></div>
             <p role="status">Waiting for host to launch. The game starts automatically.</p>
           </>
         )}
         <div className="arena-count" role="status"><Users size={20} aria-hidden="true" /> {playerCount} verified {playerCount === 1 ? 'player' : 'players'} in lobby</div>
         {playerCount > 0 && (
           <div className="arena-chips">
-            {names.map((p, i) => (
-              <span className="arena-chip" key={`${p}-${i}`}><Avatar name={p} size={28} /><span>{displayName(p)}</span></span>
+            {Object.entries(players).map(([pid, p]) => (
+              <span className="arena-chip" key={pid}>{profiles[pid]?.avatar ? <AvatarBadge avatar={profiles[pid].avatar} size={28} /> : <Avatar name={p} size={28} />}<span>{displayName(p)}</span></span>
             ))}
           </div>
         )}
+        {isHost && <TeamsPanel teamCount={teamCount} profiles={profiles} busy={hostBusy} onSetTeams={setTeamsAction} onMove={moveToTeam} />}
         {isHost && (
           <>
             {hostError && <Alert variant="error" className="arena-alert">{hostError}</Alert>}
@@ -681,6 +802,7 @@ export function Arena({ roomPin, onStatusChange }) {
         ) : (
           <>
             <Podium leaderboard={leaderboard} myId={playerId} myName={username} />
+            <TeamBoard teamBoard={teamBoard} />
             {rest.length > 0 && (
               <section className="arena-board arena-results" aria-label="Full results">
                 <h3>All players</h3>
@@ -690,6 +812,7 @@ export function Arena({ roomPin, onStatusChange }) {
                     return (
                       <li key={p.playerId || i} className={`board-row${me ? ' is-me' : ''}`}>
                         <span className="rank">{i + 4}</span>
+                        {p.avatar && <AvatarBadge avatar={p.avatar} size={24} />}
                         <span className="name" title={p.username}>{me ? 'You' : displayName(p.username)}</span>
                         <span className="pts">{p.score}</span>
                       </li>
@@ -740,7 +863,7 @@ export function Arena({ roomPin, onStatusChange }) {
               <span className="arena-qn">Question {qn} of {total || '?'}</span>
               <ProgressBar value={qn} max={Math.max(total, 1)} label="Question progress" />
             </div>
-            <TimerRing seconds={timeLeft} total={QUESTION_SECONDS} size={64} />
+            <TimerRing seconds={timeLeft} total={questionSeconds} size={64} />
           </div>
 
           {!isHost && (
@@ -808,6 +931,7 @@ export function Arena({ roomPin, onStatusChange }) {
         </div>
 
         <Leaderboard leaderboard={leaderboard} myId={playerId} myName={username} />
+        <TeamBoard teamBoard={teamBoard} />
       </div>
 
       {showSheet && (
