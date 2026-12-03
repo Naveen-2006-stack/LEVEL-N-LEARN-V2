@@ -110,6 +110,7 @@ export const gameController = {
         return reply.code(400).send({ error: 'Unknown host action type' });
       }
     } catch (err) {
+      if (err.statusCode === 409) return reply.code(409).send({ success: false, error: err.message, code: err.code || 'CONFLICT' });
       const isAuthErr = err.message?.includes('Unauthorized') || err.message?.includes('invalid room');
       return reply.code(isAuthErr ? 403 : 500).send({ error: `Host action failed: ${err.message}` });
     }

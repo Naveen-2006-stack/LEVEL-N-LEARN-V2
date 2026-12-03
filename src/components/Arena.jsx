@@ -151,9 +151,9 @@ export function Arena({ roomPin, onStatusChange }) {
   };
 
   const isHost = useMemo(() => {
-    const superAdmin = currentUser?.email === 'quizsrm@gmail.com' || currentUser?.role === 'super_admin';
-    return Boolean(superAdmin || (userId && gameState?.hostId === userId));
-  }, [currentUser?.email, currentUser?.role, userId, gameState?.hostId]);
+    // Host controls only appear when the server says this account owns the room (host_id match).
+    return Boolean(userId && gameState?.hostId && gameState.hostId === userId);
+  }, [userId, gameState?.hostId]);
   isHostRef.current = isHost;
   questionIndexRef.current = gameState.currentQuestionIndex;
   leaderboardRef.current = leaderboard;
@@ -274,7 +274,8 @@ export function Arena({ roomPin, onStatusChange }) {
         startTimer(data.currentQuestionIndex);
         break;
       case 'answer_result':
-        applyAnswerResult(data);
+        // Room-wide broadcast: ignore other players' results. The player's own
+        // result (with the correct option) comes from the HTTP submit response.
         break;
       case 'leaderboard_update':
         setLeaderboard(data.leaderboard || []);
@@ -486,6 +487,8 @@ export function Arena({ roomPin, onStatusChange }) {
   const status = gameState.status;
   const currentQuestion = gameState.questions?.[gameState.currentQuestionIndex];
   const optionCount = currentQuestion?.options?.length || 0;
+  const totalQuestions = gameState.questions?.length || 0;
+  const isLastQuestion = totalQuestions > 0 && gameState.currentQuestionIndex >= totalQuestions - 1;
   const canAnswer = status === 'active' && !isHost && !hasAnswered && timeLeft > 0 && !isObscured && !exitOpen;
 
   useEffect(() => {
@@ -790,8 +793,14 @@ export function Arena({ roomPin, onStatusChange }) {
               <h3>Host control console</h3>
               {hostError && <Alert variant="error" className="arena-alert">{hostError}</Alert>}
               <div className="row">
-                <Button icon={<ArrowRight />} onClick={hostNextQuestion} disabled={timeLeft > 0 || hostBusy}>Next question</Button>
-                <Button variant="danger" onClick={hostEndGame} disabled={hostBusy}>End game early</Button>
+                {isLastQuestion ? (
+                  <Button variant="danger" onClick={hostEndGame} disabled={timeLeft > 0 || hostBusy}>End game</Button>
+                ) : (
+                  <>
+                    <Button icon={<ArrowRight />} onClick={hostNextQuestion} disabled={timeLeft > 0 || hostBusy}>Next question</Button>
+                    <Button variant="danger" onClick={hostEndGame} disabled={hostBusy}>End game early</Button>
+                  </>
+                )}
               </div>
               {timeLeft > 0 && <p className="arena-hint"><Clock size={14} aria-hidden="true" /> Wait for the timer to finish before moving on.</p>}
             </div>

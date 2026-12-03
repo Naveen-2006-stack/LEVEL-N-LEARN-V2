@@ -89,7 +89,7 @@ export function HostDashboard() {
   useEffect(() => { fetchQuizzes(); }, [fetchQuizzes]);
 
   const canManage = useCallback(
-    (q) => isSuperAdmin || !q.creator_id || q.creator_id === currentUser?.id,
+    (q) => isSuperAdmin || (!!q.creator_id && q.creator_id === currentUser?.id),
     [isSuperAdmin, currentUser?.id],
   );
 
@@ -186,16 +186,20 @@ export function HostDashboard() {
     if (hostingRef.current) return;
     hostingRef.current = true;
     setHostingId(quiz.id);
-    const pin = Math.floor(100000 + Math.random() * 900000).toString();
     try {
       const res = await fetch('/api/sessions', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) },
-        body: JSON.stringify({ token, quizId: quiz.id, customRoomPin: pin }),
+        body: JSON.stringify({ token, quizId: quiz.id }),
       });
       const result = await res.json().catch(() => ({}));
       if (!res.ok || !result.success) {
         toast.error(`Could not start the room: ${result.error || 'unknown error'}.`);
+        return;
+      }
+      const pin = result.data?.roomPin;
+      if (!pin) {
+        toast.error('Could not start the room: the server did not return a PIN.');
         return;
       }
       navigate(`/arena/${pin}`);

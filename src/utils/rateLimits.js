@@ -10,6 +10,8 @@ const envInt = (name, fallback) => {
 };
 
 const limit = (max, timeWindow = '1 minute') => ({ max: max * mult, timeWindow });
+const perUserMax = envInt('RATE_LIMIT_GAMEPLAY_MAX', 300) * mult;
+const ipCeiling = envInt('RATE_LIMIT_GAMEPLAY_IP_MAX', 3000) * mult;
 
 /**
  * Limits are PER CLIENT IP (or per user for AI generation). Campus Wi-Fi puts a
@@ -20,7 +22,26 @@ export const rateLimits = {
   global: { max: envInt('RATE_LIMIT_MAX', 600) * (config.isProd ? 1 : 5), timeWindow: '1 minute' },
   auth: limit(envInt('RATE_LIMIT_AUTH_MAX', 20)),
   join: limit(envInt('RATE_LIMIT_JOIN_MAX', 120)),
-  gameplay: limit(envInt('RATE_LIMIT_GAMEPLAY_MAX', 300)),
+  // Gameplay is keyed per player/host + room (decoded from the signed token), so a
+  // 300-student class behind one NAT does not share a bucket. Requests with no
+  // valid token fall back to a generous per-IP ceiling. The token is in the body,
+  // so the limit must run at preHandler (after body parsing).
+  gameplay: {
+    timeWindow: '1 minute',
+    // Per authenticated player/host + room; generous per-IP ceiling for everything else.
+    max: (request, key) => (String(key).startsWith('ip:') ? ipCeiling : perUserMax),
+    hook: 'preHandler',
+    keyGenerator(request) {
+      const body = request.body || {};
+      const header = request.headers?.authorization;
+      const token = body.playerToken || body.token || (header && header.startsWith('Bearer ') ? header.slice(7) : null);
+      const decoded = token ? verifyAuthToken(token) : null;
+      if (decoded?.playerId) return `player:${decoded.roomPin}:${decoded.playerId}`;
+      if (decoded?.userId) return `user:${decoded.userId}:${typeof body.roomPin === 'string' ? body.roomPin : ''}`;
+      return `ip:${request.ip}`;
+    },
+  },
+
   generate: {
     ...limit(envInt('RATE_LIMIT_AI_MAX', 6)),
     // Key AI generation by authenticated user so one account cannot burn quota

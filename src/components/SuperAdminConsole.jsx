@@ -2,7 +2,7 @@ import React, { useState, useEffect, useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Users, Inbox, ArrowLeft, RefreshCw } from 'lucide-react';
 import AppShell from './common/AppShell.jsx';
-import { Button, Card, Badge, StatCard, Alert, Modal, EmptyState, Skeleton } from './common/UIComponents.jsx';
+import { Button, Card, Badge, StatCard, Alert, EmptyState, Skeleton } from './common/UIComponents.jsx';
 import '../styles/globals.css';
 import '../styles/pages/admin.css';
 
@@ -20,25 +20,11 @@ export function SuperAdminConsole() {
   const [isLoading, setIsLoading] = useState(true);
   const [loadError, setLoadError] = useState('');
   const [actionStatus, setActionStatus] = useState('');
-  const [confirmItem, setConfirmItem] = useState(null);
-  const [isUpdating, setIsUpdating] = useState(false);
 
-  const loadFeedbackData = async () => {
-    // Mock feedback records
-    setFeedbackList([
-      { id: 'fb_101', created_at: new Date().toISOString(), user_email: 'player1@srmist.edu.in', message: 'The Anti-Cheat hotkey blocker works amazingly! Would love a dark purple question theme.', status: 'unread' },
-      { id: 'fb_102', created_at: new Date(Date.now() - 3600000).toISOString(), user_email: 'scholar2@srmist.edu.in', message: 'Could we increase the sprint timer to 20 seconds for complex DSA questions?', status: 'resolved' },
-    ]);
-  };
-
-  const loadUserData = async () => {
-    const mockUsers = [
-      { id: 1, username: 'quizsrm@gmail.com', role: 'super_admin' },
-      { id: 2, username: 'player1@srmist.edu.in', role: 'user' },
-      { id: 3, username: 'scholar2@srmist.edu.in', role: 'user' },
-    ];
-    setUserList(mockUsers);
-  };
+  // No admin reporting endpoint exists yet, so there is nothing real to load.
+  // Never show placeholder users or feedback as if they were real.
+  const loadFeedbackData = async () => { setFeedbackList([]); };
+  const loadUserData = async () => { setUserList([]); };
 
   const loadAll = useCallback(async () => {
     setIsLoading(true);
@@ -62,16 +48,6 @@ export function SuperAdminConsole() {
     return () => clearTimeout(t);
   }, [actionStatus]);
 
-  const handleUpdateStatus = async (id, status) => {
-    setIsUpdating(true);
-    await new Promise((r) => setTimeout(r, 400));
-    setFeedbackList((prev) => prev.map((item) => (item.id === id ? { ...item, status } : item)));
-    setIsUpdating(false);
-    setConfirmItem(null);
-    setActionStatus('Feedback marked as resolved.');
-  };
-
-  const unread = feedbackList.filter((f) => f.status === 'unread').length;
 
   return (
     <AppShell>
@@ -101,17 +77,17 @@ export function SuperAdminConsole() {
           </div>
         ) : (
           <div className="admin-stats">
-            <StatCard label="Accounts" value={userList.length} icon={Users} color="cyan" />
-            <StatCard label="Unread feedback" value={unread} subtext={`${feedbackList.length} total`} icon={Inbox} color="amber" />
+            <StatCard label="Accounts" value="n/a" subtext="Not connected yet" icon={Users} color="cyan" />
+            <StatCard label="Unread feedback" value="n/a" subtext="Not connected yet" icon={Inbox} color="amber" />
           </div>
         )}
 
         <div className="tabs admin-tabs" role="tablist" aria-label="Admin sections">
           <button type="button" role="tab" aria-selected={activeTab === 'inbox'} className="tab" onClick={() => setActiveTab('inbox')}>
-            Feedback ({unread})
+            Feedback
           </button>
           <button type="button" role="tab" aria-selected={activeTab === 'users'} className="tab" onClick={() => setActiveTab('users')}>
-            Accounts ({userList.length})
+            Accounts
           </button>
         </div>
 
@@ -121,32 +97,9 @@ export function SuperAdminConsole() {
             {isLoading ? (
               <Skeleton height={140} radius="16px" />
             ) : feedbackList.length === 0 ? (
-              <Card><EmptyState icon={Inbox} title="No feedback yet" description="Messages from players and hosts will show up here." /></Card>
+              <Card><EmptyState icon={Inbox} title="Admin reporting isn't connected yet" description="Feedback from players and hosts will appear here once the admin reporting service is connected." /></Card>
             ) : (
-              <div className="table-wrap">
-                <table className="table admin-table">
-                  <thead>
-                    <tr><th scope="col">Time</th><th scope="col">From</th><th scope="col">Message</th><th scope="col">Status</th><th scope="col">Action</th></tr>
-                  </thead>
-                  <tbody>
-                    {feedbackList.map((item) => (
-                      <tr key={item.id}>
-                        <td className="when">{new Date(item.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</td>
-                        <td className="who">{item.user_email}</td>
-                        <td className="msg">{item.message}</td>
-                        <td><Badge variant={item.status === 'resolved' ? 'green' : 'amber'}>{item.status}</Badge></td>
-                        <td>
-                          {item.status !== 'resolved' ? (
-                            <Button size="sm" variant="secondary" onClick={() => setConfirmItem(item)}>Resolve</Button>
-                          ) : (
-                            <span className="admin-note">Done</span>
-                          )}
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
+              <Card><EmptyState icon={Inbox} title="No feedback" description="There is no feedback to show." /></Card>
             )}
           </section>
         )}
@@ -157,7 +110,7 @@ export function SuperAdminConsole() {
             {isLoading ? (
               <Skeleton height={140} radius="16px" />
             ) : userList.length === 0 ? (
-              <Card><EmptyState icon={Users} title="No accounts found" description="Registered accounts will be listed here." /></Card>
+              <Card><EmptyState icon={Users} title="Admin reporting isn't connected yet" description="The account list will appear here once the admin reporting service is connected." /></Card>
             ) : (
               <div className="table-wrap">
                 <table className="table admin-table">
@@ -179,21 +132,6 @@ export function SuperAdminConsole() {
         )}
       </div>
 
-      <Modal
-        open={!!confirmItem}
-        onClose={() => !isUpdating && setConfirmItem(null)}
-        title="Resolve this feedback?"
-        footer={(
-          <>
-            <Button variant="ghost" onClick={() => setConfirmItem(null)} disabled={isUpdating}>Cancel</Button>
-            <Button onClick={() => handleUpdateStatus(confirmItem.id, 'resolved')} loading={isUpdating} data-autofocus>Mark resolved</Button>
-          </>
-        )}
-      >
-        {confirmItem && (
-          <p>It will be marked as resolved for {confirmItem.user_email}: "{confirmItem.message}"</p>
-        )}
-      </Modal>
     </AppShell>
   );
 }

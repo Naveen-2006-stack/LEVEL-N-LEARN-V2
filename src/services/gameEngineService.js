@@ -387,6 +387,19 @@ export const gameEngineService = {
     }
 
     let currentIndex = parseInt(meta.current_question || '0', 10);
+
+    // Bound the index: the host may not advance beyond the last question.
+    let totalQuestions = null;
+    try {
+      const qStr = await redis.get(`room:${roomPin}:questions`);
+      if (qStr) totalQuestions = JSON.parse(qStr).length;
+    } catch { /* unknown question count: fall through */ }
+    if (totalQuestions !== null && currentIndex + 1 >= totalQuestions) {
+      const err = new Error('Already on the last question: end the game instead');
+      err.statusCode = 409;
+      err.code = 'LAST_QUESTION';
+      throw err;
+    }
     currentIndex++;
 
     await redis.hset(metaKey, {
@@ -531,7 +544,9 @@ export const gameEngineService = {
         const q = questions[parseInt(questionIndex, 10)];
         if (q) {
           actualCorrectOption = Number(q.correct_option);
-          isCorrect = Number(selectedOption) === actualCorrectOption;
+          // selectedOption -1 / null / undefined means "no answer" (timeout): always wrong.
+          const hasAnswer = selectedOption !== null && selectedOption !== undefined && Number(selectedOption) >= 0;
+          isCorrect = hasAnswer && Number(selectedOption) === actualCorrectOption;
         }
       }
     } catch (e) {

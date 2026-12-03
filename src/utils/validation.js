@@ -119,7 +119,8 @@ export const schemas = {
       roomPin: z.unknown().optional(),
       playerToken: optStr(2048),
       questionIndex: z.coerce.number().int().min(0).max(1000).optional(),
-      selectedOption: z.coerce.number().int().min(0).max(20).optional().nullable(),
+      // -1 = no answer (client-side timeout auto-submit); scored as wrong
+      selectedOption: z.coerce.number().int().min(-1).max(20).optional().nullable(),
       responseTimeMs: z.coerce.number().min(-1e9).max(1e9).optional(),
     }),
   },

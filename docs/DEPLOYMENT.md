@@ -12,7 +12,7 @@ See `.env.example`. Required in production (the server refuses to start otherwis
 ## Vercel
 1. Import the repo; framework Vite; build `npm run build`, output `dist` (already in `vercel.json`).
 2. Add the env vars above for Production (and Preview).
-3. `vercel.json` rewrites `/api/*` and `/health*` to `api/server.js` (maxDuration 60s, needed for sequential LLM fallbacks) and everything else to the SPA. Security headers + CSP for the SPA are set there (allows Google Fonts, Tailwind CDN, Supabase).
+3. `vercel.json` rewrites `/api/*` and `/health*` to `api/server.js` (maxDuration 60s, needed for sequential LLM fallbacks) and everything else to the SPA. Security headers + CSP for the SPA are set there (allows Google Fonts and Supabase; `script-src 'self'` only, with no inline scripts and no third-party script CDNs; `style-src` keeps `'unsafe-inline'` for React inline styles).
 4. Redis must be a hosted instance (Upstash, Redis Cloud, ...). In production there is NO in-memory fallback: without Redis, game endpoints return 500 and `/health/ready` returns 503.
 
 ## Limits and caveats

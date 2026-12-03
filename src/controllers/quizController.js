@@ -40,7 +40,8 @@ export const quizController = {
       const cleanEmail = email.trim().toLowerCase();
       const isSrmist = cleanEmail.endsWith('@srmist.edu.in');
       const isSuperAdmin = cleanEmail === 'quizsrm@gmail.com';
-      const isTestDomain = cleanEmail.endsWith('@example.com');
+      // @example.com is a test-only domain: never accepted in production.
+      const isTestDomain = process.env.NODE_ENV !== 'production' && cleanEmail.endsWith('@example.com');
 
       if (!isSrmist && !isSuperAdmin && !isTestDomain) {
         return reply.code(403).send({
@@ -127,7 +128,8 @@ export const quizController = {
       const cleanEmail = email.trim().toLowerCase();
       const isSrmist = cleanEmail.endsWith('@srmist.edu.in');
       const isSuperAdmin = cleanEmail === 'quizsrm@gmail.com';
-      const isTestDomain = cleanEmail.endsWith('@example.com');
+      // @example.com is a test-only domain: never accepted in production.
+      const isTestDomain = process.env.NODE_ENV !== 'production' && cleanEmail.endsWith('@example.com');
 
       if (!isSrmist && !isSuperAdmin && !isTestDomain) {
         return reply.code(403).send({

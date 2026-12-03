@@ -41,7 +41,7 @@ const server = Fastify({
 
 // 2. Security plugins
 // Helmet: the API returns JSON only, so a locked-down CSP is correct here. The
-// SPA's CSP (Google Fonts, Tailwind CDN, Supabase) is sent by Vercel via vercel.json
+// SPA's CSP (Google Fonts, Supabase) is sent by Vercel via vercel.json
 // headers, or by the static handler below when self-hosting.
 await server.register(fastifyHelmet, {
   contentSecurityPolicy: false,
@@ -52,7 +52,7 @@ await server.register(fastifyHelmet, {
 const supabaseOrigin = (() => { try { return new URL(config.supabase.url).origin; } catch { return ''; } })();
 const spaCsp = [
   "default-src 'self'",
-  "script-src 'self' 'unsafe-inline' https://cdn.tailwindcss.com",
+  "script-src 'self'",
   "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
   "font-src 'self' https://fonts.gstatic.com data:",
   "img-src 'self' data: blob: https:",
@@ -112,14 +112,79 @@ await server.register(fastifyRateLimit, {
   },
 });
 
+// ---- Health ----------------------------------------------------------------
+// Supabase reachability probe: short timeout, cached briefly so health checks
+// stay fast and cannot be used to hammer the upstream. Never returns secrets.
+const SUPABASE_PROBE_TIMEOUT_MS = 1500;
+const SUPABASE_PROBE_TTL_MS = 10000;
+let supabaseProbe = { at: 0, result: null };
+
+async function checkSupabaseHealth() {
+  if (supabaseProbe.result && Date.now() - supabaseProbe.at < SUPABASE_PROBE_TTL_MS) return supabaseProbe.result;
+  let result;
+  if (!supabaseOrigin || /placeholder/i.test(config.supabase.url)) {
+    result = { status: 'unconfigured' };
+  } else {
+    const started = Date.now();
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), SUPABASE_PROBE_TIMEOUT_MS);
+    try {
+      // Any HTTP response (even 401/404) proves the project host is reachable.
+      const res = await fetch(`${supabaseOrigin}/auth/v1/health`, { signal: ctrl.signal });
+      result = res.status < 500
+        ? { status: 'reachable', latencyMs: Date.now() - started }
+        : { status: 'degraded', httpStatus: res.status };
+    } catch (e) {
+      result = { status: 'unreachable', error: e.name === 'AbortError' ? 'timeout' : 'network error' };
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+  supabaseProbe = { at: Date.now(), result };
+  return result;
+}
+
+async function dependencyReport() {
+  const [redisHealth, supabaseHealth] = await Promise.all([
+    checkRedisHealth().catch(() => ({ status: 'unhealthy' })),
+    checkSupabaseHealth().catch(() => ({ status: 'unreachable' })),
+  ]);
+  const redisOk = redisHealth.status === 'connected' || redisHealth.status === 'connected-mock';
+  const supabaseOk = supabaseHealth.status === 'reachable';
+  const ok = redisOk && supabaseOk;
+  return {
+    ok,
+    body: {
+      status: ok ? 'ok' : 'degraded',
+      uptimeSeconds: Math.round(process.uptime()),
+      timestamp: new Date().toISOString(),
+      dependencies: {
+        redis: { status: redisHealth.status, engine: redisHealth.engine, latencyMs: redisHealth.latencyMs },
+        supabase: supabaseHealth,
+      },
+    },
+  };
+}
+
+const healthRate = { config: { rateLimit: { max: 60, timeWindow: '1 minute' } } };
+// Liveness: the process is up. No dependency checks.
+server.get('/health/live', healthRate, async () => ({ status: 'ok', uptimeSeconds: Math.round(process.uptime()) }));
 // Readiness: 503 when Redis or Supabase is unreachable.
-server.get('/health/ready', { config: { rateLimit: { max: 60, timeWindow: '1 minute' } } }, async (request, reply) => {
+server.get('/health/ready', healthRate, async (request, reply) => {
   const { ok, body } = await dependencyReport();
   return reply.code(ok ? 200 : 503).send(body);
 });
-// Backwards compatible health endpoint (always 200 so uptime pings / the e2e
-// webServer check keep working; "status" reflects dependency state).
-server.get('/health', { config: { rateLimit: { max: 60, timeWindow: '1 minute' } } }, async () => (await dependencyReport()).body);
+// Backwards compatible health endpoint: always 200 (uptime pings / the e2e
+// webServer check keep working); "status" reflects dependency state.
+server.get('/health', healthRate, async () => (await dependencyReport()).body);
+
+// Static SPA (self-hosted): serve ./dist when it has been built. On Vercel the
+// CDN serves the SPA instead and this is skipped.
+const distDir = path.resolve(__dirname, '../dist');
+const hasStatic = fs.existsSync(path.join(distDir, 'index.html'));
+if (hasStatic) {
+  await server.register(fastifyStatic, { root: distDir, wildcard: false, index: ['index.html'] });
+}
 
 // 5. Central error + 404 handling. Shape: { success:false, error:<message>, code:<CODE> }
 // (`error` stays a string for compatibility with the existing frontend/tests.)

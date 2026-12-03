@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  Plus, Trash2, ArrowUp, ArrowDown, Image as ImageIcon, Upload, Sparkles, Save,
+  Plus, Trash2, ArrowUp, ArrowDown, Image as ImageIcon, Sparkles, Save,
   ChevronDown, ChevronUp, Circle, CircleCheck, TriangleAlert,
 } from 'lucide-react';
 import {
@@ -18,7 +18,25 @@ import '../styles/pages/editor.css';
 
 const LETTERS = ['A', 'B', 'C', 'D'];
 const POINTS = { easy: 10, medium: 15, hard: 25 };
-const MAX_IMAGE_BYTES = 5 * 1024 * 1024;
+// Limits mirror the server zod schemas in src/utils/validation.js.
+const LIMITS = { title: 200, description: 2000, question: 1000, option: 500, imageUrl: 2048, aiNotes: 20000, aiTopic: 300, questions: 100 };
+
+/** Turn raw server validation text ("Invalid request: body.questions.3.options.1 ...") into plain language. */
+function friendlyError(message = '') {
+  const m = String(message);
+  if (!/^Invalid request:/i.test(m)) return m;
+  const q = m.match(/questions\.(\d+)\./);
+  const where = q ? `Question ${Number(q[1]) + 1}` : 'The quiz';
+  if (/image_url/.test(m)) return `${where}: the image link is too long or invalid. Paste a short https:// link.`;
+  if (/question_text/.test(m)) return `${where}: the question text is too long (max ${LIMITS.question} characters).`;
+  if (/options/.test(m)) return `${where}: an answer option is too long (max ${LIMITS.option} characters) or there are too many options.`;
+  if (/body\.title/.test(m)) return `The title is too long (max ${LIMITS.title} characters).`;
+  if (/body\.description/.test(m)) return `The description is too long (max ${LIMITS.description} characters).`;
+  if (/questions/.test(m)) return `A quiz can have at most ${LIMITS.questions} questions.`;
+  if (/lessonNotes/.test(m)) return `The notes are too long (max ${LIMITS.aiNotes} characters).`;
+  if (/topic/.test(m)) return `The topic is too long (max ${LIMITS.aiTopic} characters).`;
+  return 'Some of the quiz details are not valid. Check the lengths and try again.';
+}
 
 let uidCounter = 0;
 const uid = () => `q${Date.now().toString(36)}${(uidCounter += 1)}`;
@@ -101,7 +119,6 @@ export function QuizEditor({ quizId, isOpen, onClose, onQuizSaved, currentUser }
   const [urlOpen, setUrlOpen] = useState(false);
   const [tempImageUrl, setTempImageUrl] = useState('');
   const [imageError, setImageError] = useState('');
-  const fileInputRef = useRef(null);
   const radioRefs = useRef([]);
   const summaryRef = useRef(null);
   const loadSeq = useRef(0);
@@ -134,7 +151,7 @@ export function QuizEditor({ quizId, isOpen, onClose, onQuizSaved, currentUser }
     setIsLoading(true);
     setLoadError('');
     try {
-      const res = await fetch(`/api/quizzes/${id}?token=${encodeURIComponent(token || '')}`, { headers: authHeaders });
+      const res = await fetch(`/api/quizzes/${id}`, { headers: authHeaders });
       const result = await res.json();
       if (!res.ok || !result.success || !result.data) throw new Error(result.error || 'The server could not return this quiz.');
       if (seq !== loadSeq.current) return null;
@@ -207,6 +224,7 @@ export function QuizEditor({ quizId, isOpen, onClose, onQuizSaved, currentUser }
   }));
 
   const addQuestion = () => {
+    if (questions.length >= LIMITS.questions) return;
     setQuestions((prev) => [...prev, blankQuestion()]);
     setCurrent(questions.length);
     setUrlOpen(false);
@@ -243,26 +261,13 @@ export function QuizEditor({ quizId, isOpen, onClose, onQuizSaved, currentUser }
   };
 
   /* ---------- Images ---------- */
-  const handleFileUpload = (e) => {
-    const file = e.target.files?.[0];
-    e.target.value = '';
-    if (!file) return;
-    if (!file.type.startsWith('image/')) { setImageError('Choose an image file (PNG, JPG, WEBP or GIF).'); return; }
-    if (file.size > MAX_IMAGE_BYTES) { setImageError('That image is over 5 MB. Choose a smaller one.'); return; }
-    setImageError('');
-    const index = qi;
-    const reader = new FileReader();
-    reader.onload = (ev) => {
-      if (typeof ev.target?.result === 'string') patchQuestion(index, { image_url: ev.target.result });
-    };
-    reader.onerror = () => setImageError('Could not read that file. Try another image.');
-    reader.readAsDataURL(file);
-  };
-
   const applyImageUrl = () => {
     const url = tempImageUrl.trim();
     if (!url) { setUrlOpen(false); return; }
-    if (!/^https?:\/\//i.test(url)) { setImageError('Enter a full address starting with http:// or https://.'); return; }
+    if (url.length > LIMITS.imageUrl) { setImageError(`That link is too long (max ${LIMITS.imageUrl} characters).`); return; }
+    let parsed = null;
+    try { parsed = new URL(url); } catch { /* invalid */ }
+    if (!parsed || parsed.protocol !== 'https:') { setImageError('Paste a full image link starting with https://.'); return; }
     setImageError('');
     patchQuestion(qi, { image_url: url });
     setTempImageUrl('');
@@ -310,7 +315,7 @@ export function QuizEditor({ quizId, isOpen, onClose, onQuizSaved, currentUser }
       onQuizSaved?.(result.data);
       onClose?.();
     } catch (err) {
-      setSaveError(`${err.message || 'Could not reach the server.'} Your changes are still here. Check your connection and try saving again.`);
+      setSaveError(`${friendlyError(err.message) || 'Could not reach the server.'} Your changes are still here. Check your connection and try saving again.`);
     } finally {
       setIsSaving(false);
     }
@@ -354,7 +359,7 @@ export function QuizEditor({ quizId, isOpen, onClose, onQuizSaved, currentUser }
       onQuizSaved?.(result.data.quiz);
       toast.success(`Generated ${result.data.questionCount ?? loaded.questions?.length ?? ''} questions. Review them, then save.`);
     } catch (err) {
-      setAiError(`${err.message || 'Could not reach the server.'} If every AI provider is down, try again in a minute or write the questions yourself.`);
+      setAiError(`${friendlyError(err.message) || 'Could not reach the server.'} If every AI provider is down, try again in a minute or write the questions yourself.`);
     } finally {
       setAiBusy(false);
     }
@@ -420,9 +425,10 @@ export function QuizEditor({ quizId, isOpen, onClose, onQuizSaved, currentUser }
           <nav className="qe-rail" aria-label="Questions">
             <div className="qe-rail-head">
               <h3>Questions ({questions.length})</h3>
-              <Button id="add-question-btn" size="sm" variant="secondary" icon={<Plus size={16} aria-hidden="true" />} onClick={addQuestion}>
+              <Button id="add-question-btn" size="sm" variant="secondary" icon={<Plus size={16} aria-hidden="true" />} onClick={addQuestion} disabled={questions.length >= LIMITS.questions}>
                 Add question
               </Button>
+              {questions.length >= LIMITS.questions && <p className="field-hint">Maximum of {LIMITS.questions} questions reached.</p>}
             </div>
             <ul className="qe-rail-list">
               {questions.map((item, i) => {
@@ -488,6 +494,7 @@ export function QuizEditor({ quizId, isOpen, onClose, onQuizSaved, currentUser }
                       label="Topic"
                       placeholder="e.g. Virtual memory and paging"
                       value={aiTopic}
+                      maxLength={LIMITS.aiTopic}
                       onChange={(e) => setAiTopic(e.target.value)}
                       disabled={aiBusy}
                     />
@@ -499,6 +506,7 @@ export function QuizEditor({ quizId, isOpen, onClose, onQuizSaved, currentUser }
                         label="Notes (optional)"
                         hint="Paste lecture notes or source text for questions that match your material."
                         value={aiNotes}
+                        maxLength={LIMITS.aiNotes}
                         onChange={(e) => setAiNotes(e.target.value)}
                         disabled={aiBusy}
                         rows={4}
@@ -541,6 +549,7 @@ export function QuizEditor({ quizId, isOpen, onClose, onQuizSaved, currentUser }
                 required
                 placeholder="e.g. Operating Systems: Virtual Memory"
                 value={title}
+                maxLength={LIMITS.title}
                 onChange={(e) => setTitle(e.target.value)}
                 error={showErrors ? errors.title : ''}
                 type="text"
@@ -551,6 +560,7 @@ export function QuizEditor({ quizId, isOpen, onClose, onQuizSaved, currentUser }
                 placeholder="Brief context about this quiz"
                 rows={2}
                 value={description}
+                maxLength={LIMITS.description}
                 onChange={(e) => setDescription(e.target.value)}
               />
             </Card>
@@ -575,6 +585,7 @@ export function QuizEditor({ quizId, isOpen, onClose, onQuizSaved, currentUser }
                 required
                 placeholder={`Enter statement for Question ${qi + 1}...`}
                 value={q.question_text}
+                maxLength={LIMITS.question}
                 onChange={(e) => patchQuestion(qi, { question_text: e.target.value })}
                 error={qErr.text}
               />
@@ -596,6 +607,7 @@ export function QuizEditor({ quizId, isOpen, onClose, onQuizSaved, currentUser }
                     <input
                       className="input"
                       type="url"
+                      maxLength={LIMITS.imageUrl}
                       aria-label="Image address"
                       placeholder="Paste image URL (https://...)"
                       value={tempImageUrl}
@@ -608,11 +620,9 @@ export function QuizEditor({ quizId, isOpen, onClose, onQuizSaved, currentUser }
                 ) : (
                   <div className="qe-image-row">
                     <span className="small" style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                      <ImageIcon size={18} aria-hidden="true" /> No image attached
+                      <ImageIcon size={18} aria-hidden="true" /> No image attached. Paste a link to an image hosted online.
                     </span>
                     <div className="qe-actions">
-                      <input ref={fileInputRef} type="file" accept="image/*" hidden onChange={handleFileUpload} />
-                      <Button variant="secondary" size="sm" icon={<Upload size={16} aria-hidden="true" />} onClick={() => fileInputRef.current?.click()}>Upload file</Button>
                       <Button variant="secondary" size="sm" onClick={() => { setUrlOpen(true); setTempImageUrl(''); setImageError(''); }}>Paste URL</Button>
                     </div>
                   </div>
@@ -636,6 +646,7 @@ export function QuizEditor({ quizId, isOpen, onClose, onQuizSaved, currentUser }
                           aria-label={`Option ${letter}`}
                           placeholder={`Option ${letter}`}
                           value={q.options[optIdx]}
+                          maxLength={LIMITS.option}
                           onChange={(e) => setOption(qi, optIdx, e.target.value)}
                           aria-invalid={qErr.options && !q.options[optIdx].trim() ? true : undefined}
                         />
