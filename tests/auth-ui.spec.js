@@ -41,9 +41,10 @@ test.describe('PLAYWRIGHT AGENT D — UI & Browser Regression Suite', () => {
 
   test('D3: Responsive layout: no horizontal scrolling on mobile viewports', async ({ page }) => {
     await page.setViewportSize({ width: 375, height: 667 });
-    await page.click('#nav-signin-btn');
+    // On narrow viewports the header Sign in button lives in the mobile menu; Host a quiz opens the drawer.
+    await page.getByRole('button', { name: 'Host a quiz' }).first().click();
 
-    await expect(page.locator('text=SRMIST Campus Gateway')).toBeVisible();
+    await expect(page.getByRole('dialog')).toBeVisible();
 
     const isOverflowing = await page.evaluate(() => {
       return document.documentElement.scrollWidth > window.innerWidth;

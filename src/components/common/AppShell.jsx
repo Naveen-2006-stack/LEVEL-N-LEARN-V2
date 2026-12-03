@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { useNavigate, useLocation } from 'react-router-dom';
-import { LogOut, Menu, X, LayoutDashboard, ShieldAlert, ChevronDown } from 'lucide-react';
+import { LogOut, Menu, X, LayoutDashboard, ShieldAlert, ChevronDown, Trophy } from 'lucide-react';
 import authService from '../../services/authService.js';
 import ConnectionIndicator from './ConnectionIndicator.jsx';
 import { Avatar, Logo } from './UIComponents.jsx';
@@ -70,6 +70,9 @@ export function AppShell({ children, connectionStatus = 'CONNECTED', onOpenAuth 
                 <button type="button" className="nav-link" aria-current={current('/dashboard')} onClick={() => go('/dashboard')}>
                   <LayoutDashboard aria-hidden="true" /> Dashboard
                 </button>
+                <button type="button" className="nav-link" aria-current={location.pathname.startsWith('/progress') ? 'page' : undefined} onClick={() => go('/progress')}>
+                  <Trophy aria-hidden="true" /> Progress
+                </button>
                 {isSuperAdmin && (
                   <button type="button" className="nav-link" aria-current={current('/admin-console')} onClick={() => go('/admin-console')}>
                     <ShieldAlert aria-hidden="true" /> Admin console
@@ -130,6 +133,7 @@ export function AppShell({ children, connectionStatus = 'CONNECTED', onOpenAuth 
               <>
                 <div className="small" style={{ overflowWrap: 'anywhere' }}>Signed in as <strong>{currentUser.email}</strong></div>
                 <button type="button" className="menu-item" onClick={() => go('/dashboard')}><LayoutDashboard aria-hidden="true" /> Dashboard</button>
+                <button type="button" className="menu-item" onClick={() => go('/progress')}><Trophy aria-hidden="true" /> Progress</button>
                 {isSuperAdmin && <button type="button" className="menu-item" onClick={() => go('/admin-console')}><ShieldAlert aria-hidden="true" /> Admin console</button>}
                 <button type="button" className="menu-item is-danger" onClick={handleLogout}><LogOut aria-hidden="true" /> Sign out</button>
               </>
