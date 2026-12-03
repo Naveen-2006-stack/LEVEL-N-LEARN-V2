@@ -10,6 +10,7 @@ import {
   TextInput, Select, useToast,
 } from './common/UIComponents.jsx';
 import QuizEditor from './QuizEditor.jsx';
+import { track } from '../utils/analytics.js';
 import AssignDialog from './homework/AssignDialog.jsx';
 import AiFromFilePanel from './ai/AiFromFilePanel.jsx';
 import { saveAiSource } from './ai/aiSourceStore.js';
@@ -230,6 +231,7 @@ export function HostDashboard() {
         toast.error('Could not start the room: the server did not return a PIN.');
         return;
       }
+      track('host_game');
       navigate(`/arena/${pin}`);
     } catch (err) {
       toast.error(`Could not start the room: ${err.message}`);

@@ -1,0 +1,9 @@
+.offline-banner {
+  margin: 0 0 12px;
+  padding: 10px 14px;
+  border: 2px solid var(--ink);
+  border-radius: var(--r-field);
+  background: var(--highlight);
+  color: var(--highlight-ink);
+  font-weight: 700;
+}

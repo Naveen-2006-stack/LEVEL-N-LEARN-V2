@@ -21,7 +21,7 @@ const ipCeiling = envInt('RATE_LIMIT_GAMEPLAY_IP_MAX', 3000) * mult;
 export const rateLimits = {
   global: { max: envInt('RATE_LIMIT_MAX', 600) * (config.isProd ? 1 : 5), timeWindow: '1 minute' },
   auth: limit(envInt('RATE_LIMIT_AUTH_MAX', 20)),
-  join: limit(envInt('RATE_LIMIT_JOIN_MAX', 120)),
+  join: limit(envInt('RATE_LIMIT_JOIN_MAX', 900)),
   progress: limit(envInt('RATE_LIMIT_PROGRESS_MAX', 60)),
   // Gameplay is keyed per player/host + room (decoded from the signed token), so a
   // 300-student class behind one NAT does not share a bucket. Requests with no
