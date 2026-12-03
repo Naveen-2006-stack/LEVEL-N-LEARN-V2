@@ -1,5 +1,6 @@
 import React, { useMemo } from 'react';
 import QRCode from 'qrcode';
+import { useT } from '../../i18n/index.jsx';
 import '../../styles/pages/projector.css';
 
 /**
@@ -14,6 +15,7 @@ export function joinUrlFor(pin) {
 }
 
 export function QrJoin({ pin, size = 176, showLink = true, className = '' }) {
+  const t = useT();
   const url = joinUrlFor(pin);
   const model = useMemo(() => {
     try {
@@ -48,7 +50,7 @@ export function QrJoin({ pin, size = 176, showLink = true, className = '' }) {
       <svg
         className="qr-svg"
         role="img"
-        aria-label={`QR code to join this game. Opens ${url}`}
+        aria-label={t('qr.aria', { url })}
         width={size}
         height={size}
         viewBox={`${-quiet} ${-quiet} ${span} ${span}`}
@@ -58,7 +60,7 @@ export function QrJoin({ pin, size = 176, showLink = true, className = '' }) {
         <path d={model.d} className="qr-fg" />
       </svg>
       <figcaption>
-        Scan to join
+        {t('qr.scan')}
         {showLink && <span className="qr-link">{url.replace(/^https?:\/\//, '')}</span>}
       </figcaption>
     </figure>

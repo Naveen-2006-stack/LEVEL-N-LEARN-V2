@@ -1,9 +1,11 @@
 import React from 'react';
 import { Flame } from 'lucide-react';
 import { ProgressBar } from '../common/UIComponents.jsx';
+import { useT } from '../../i18n/index.jsx';
 
 /** Circular level indicator showing progress through the current level. */
 export function LevelRing({ level, xpIntoLevel, xpForNext, size = 132 }) {
+  const t = useT();
   const stroke = 10;
   const r = (size - stroke) / 2;
   const c = 2 * Math.PI * r;
@@ -19,7 +21,7 @@ export function LevelRing({ level, xpIntoLevel, xpForNext, size = 132 }) {
         />
       </svg>
       <div className="level-ring-label">
-        <span className="level-ring-cap">Level</span>
+        <span className="level-ring-cap">{t('prog.level')}</span>
         <strong>{level}</strong>
       </div>
     </div>
@@ -27,23 +29,25 @@ export function LevelRing({ level, xpIntoLevel, xpForNext, size = 132 }) {
 }
 
 export function XpBar({ xpIntoLevel, xpForNext, level }) {
+  const t = useT();
   return (
     <div className="xp-bar">
-      <ProgressBar value={xpIntoLevel} max={xpForNext} label={`XP progress to level ${level + 1}`} />
-      <p className="small">{xpIntoLevel} / {xpForNext} XP to level {level + 1}</p>
+      <ProgressBar value={xpIntoLevel} max={xpForNext} label={t('prog.xpProgress', { level: level + 1 })} />
+      <p className="small">{t('prog.xpToNext', { into: xpIntoLevel, need: xpForNext, level: level + 1 })}</p>
     </div>
   );
 }
 
 export function StreakFlame({ current, best, activeToday }) {
+  const t = useT();
   return (
     <div className={`streak${current > 0 ? ' is-lit' : ''}`}>
       <Flame className="streak-flame" aria-hidden="true" />
       <div>
-        <strong className="streak-num">{current}-day streak</strong>
+        <strong className="streak-num">{t('prog.streakDays', { n: current })}</strong>
         <p className="small">
-          Best {best} {best === 1 ? 'day' : 'days'}.{' '}
-          {activeToday ? 'You are on the board today.' : current > 0 ? 'Play today to keep it alive.' : 'Play a game to start one.'}
+          {t(best === 1 ? 'prog.best.one' : 'prog.best.other', { n: best })}{' '}
+          {activeToday ? t('prog.onBoard') : current > 0 ? t('prog.keepAlive') : t('prog.startOne')}
         </p>
       </div>
     </div>

@@ -5,6 +5,7 @@ import authService from '../../services/authService.js';
 import AppShell from '../common/AppShell.jsx';
 import AuthDrawer from '../AuthDrawer.jsx';
 import { EmptyState, Spinner } from '../common/UIComponents.jsx';
+import { useT } from '../../i18n/index.jsx';
 import '../../styles/pages/projector.css';
 
 /**
@@ -14,6 +15,7 @@ import '../../styles/pages/projector.css';
  *  - signed in              -> validate the PIN (same endpoint as the dashboard), then /arena/:pin
  */
 export function JoinByLink() {
+  const t = useT();
   const { pin } = useParams();
   const navigate = useNavigate();
   const valid = /^\d{6}$/.test(pin || '');
@@ -26,9 +28,10 @@ export function JoinByLink() {
     authService.validateRoomPin(pin).then((res) => {
       if (cancelled) return;
       if (res.success) navigate(`/arena/${pin}`, { replace: true });
-      else setError(res.error || 'No active quiz was found for this PIN.');
+      else setError(res.error || t('join.notFound'));
     });
     return () => { cancelled = true; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [valid, signedIn, pin, navigate]);
 
   if (!valid) return <Navigate to="/" replace />;
@@ -38,7 +41,7 @@ export function JoinByLink() {
       <>
         <AppShell>
           <div className="stage join-link-stage">
-            <p className="join-link-note" role="status">Sign in to join game {pin}.</p>
+            <p className="join-link-note" role="status">{t('join.signIn', { pin })}</p>
           </div>
         </AppShell>
         <AuthDrawer isOpen onClose={() => navigate('/', { replace: true })} initialTab="signin" pendingRoomPin={pin} />
@@ -50,9 +53,9 @@ export function JoinByLink() {
     <AppShell>
       <div className="stage join-link-stage">
         {error ? (
-          <EmptyState icon={SearchX} title="Game not found" description={error} actionText="Back to dashboard" onAction={() => navigate('/dashboard')} />
+          <EmptyState icon={SearchX} title={t('join.notFoundTitle')} description={error} actionText={t('common.backDashboard')} onAction={() => navigate('/dashboard')} />
         ) : (
-          <div role="status" aria-busy="true"><Spinner label={`Joining game ${pin}`} /></div>
+          <div role="status" aria-busy="true"><Spinner label={t('join.joining', { pin })} /></div>
         )}
       </div>
     </AppShell>
