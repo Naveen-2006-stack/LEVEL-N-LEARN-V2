@@ -90,8 +90,8 @@ export const reportService = {
   async upsertResults(rows) {
     let { error } = await supabase.from('session_results').upsert(rows, { onConflict: 'session_id, player_id' });
     if (error && isMigrationError(error)) {
-      warnOnce('results', 'session_results.correct_count missing (migration pending); saving without it');
-      const stripped = rows.map(({ correct_count, ...rest }) => rest);
+      warnOnce('results', 'session_results new columns missing (migration pending); saving without it');
+      const stripped = rows.map(({ correct_count, nickname, avatar, team, ...rest }) => rest);
       ({ error } = await supabase.from('session_results').upsert(stripped, { onConflict: 'session_id, player_id' }));
     }
     return { error };

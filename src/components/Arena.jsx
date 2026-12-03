@@ -12,6 +12,9 @@ import {
 } from './common/UIComponents.jsx';
 import AnswerInput from './arena/AnswerInput.jsx';
 import { QUESTION_TYPE_LABELS } from '../shared/questionTypes.js';
+import LobbyIdentity, { AvatarBadge } from './arena/LobbyIdentity.jsx'; // lobby-identity
+import { TeamsPanel, TeamBoard } from './arena/TeamsPanel.jsx'; // lobby-identity
+import { defaultNickname, defaultAvatar } from '../shared/avatars.js'; // lobby-identity
 import '../styles/globals.css';
 import '../styles/pages/arena.css';
 import PracticeMode from './practice/PracticeMode.jsx';
@@ -51,6 +54,7 @@ function Leaderboard({ leaderboard, myId, myName }) {
   const row = (p, idx) => (
     <li key={p.playerId || `${p.username}-${idx}`} className={`board-row${isMe(p) ? ' is-me' : ''}`} aria-current={isMe(p) ? 'true' : undefined}>
       <span className="rank">{idx + 1}</span>
+      {p.avatar && <AvatarBadge avatar={p.avatar} size={24} />}
       <span className="name" title={p.username}>{isMe(p) ? 'You' : displayName(p.username)}</span>
       {p.hasViolation && <span className="flag">Flagged</span>}
       <span className="pts">{p.score}</span>
@@ -93,7 +97,7 @@ function Podium({ leaderboard, myId, myName }) {
         const p = top[i];
         return (
           <div key={p.playerId || i} role="listitem" className={`podium-col p${i + 1}${isMe(p) ? ' is-me' : ''}`}>
-            <Avatar name={p.username} size={44} />
+            {p.avatar ? <AvatarBadge avatar={p.avatar} size={44} /> : <Avatar name={p.username} size={44} />}
             <div className="who" title={p.username}>{isMe(p) ? 'You' : displayName(p.username)}</div>
             <div className="score">{p.score} pts</div>
             <div className="podium-block" aria-label={`Place ${i + 1}`}>{i + 1}</div>
@@ -127,6 +131,9 @@ export function Arena({ roomPin, onStatusChange }) {
   const [gameState, setGameState] = useState({ status: 'connecting', currentQuestionIndex: 0, questions: [], hostId: null });
   const [players, setPlayers] = useState({});
   const [leaderboard, setLeaderboard] = useState([]);
+  const [profiles, setProfiles] = useState({}); // lobby-identity
+  const [teamCount, setTeamCount] = useState(0);
+  const [teamBoard, setTeamBoard] = useState([]);
   const [playerId, setPlayerId] = useState(null);
 
   const [hasAnswered, setHasAnswered] = useState(false);
@@ -172,6 +179,21 @@ export function Arena({ roomPin, onStatusChange }) {
   const storePlayerSession = (pId, pToken) => {
     try { sessionStorage.setItem(sessionStorageKey, JSON.stringify({ playerId: pId, playerToken: pToken })); } catch (e) { /* storage unavailable */ }
   };
+
+  // lobby-identity: nickname/avatar chosen for this room, kept for the tab session
+  const identityStorageKey = `arena_identity_${roomPin}`;
+  const loadStoredIdentity = () => {
+    try {
+      const raw = sessionStorage.getItem(identityStorageKey);
+      return raw ? JSON.parse(raw) : null;
+    } catch (e) { return null; }
+  };
+  const submitIdentity = (identity) => {
+    try { sessionStorage.setItem(identityStorageKey, JSON.stringify(identity)); } catch (e) { /* storage unavailable */ }
+    setRetryNonce((n) => n + 1);
+  };
+  const setTeamsAction = (count) => hostAction('/api/game/host-action', { actionType: 'set_teams', teamCount: count }, 'Could not change teams.');
+  const moveToTeam = (pid, team) => hostAction('/api/game/host-action', { actionType: 'move_player', playerId: pid, team }, 'Could not move that player.');
 
   const isHost = useMemo(() => {
     // Host controls only appear when the server says this account owns the room (host_id match).
@@ -286,6 +308,8 @@ export function Arena({ roomPin, onStatusChange }) {
         }
         setPlayers(data.activePlayers || {});
         if (data.gameState?.sessionId) setPracticeSessionId(data.gameState.sessionId);
+        setProfiles(data.profiles || {}); // lobby-identity
+        setTeamCount(data.teamCount || 0);
         setGameState(data.gameState);
         if (Array.isArray(data.gameState?.questions)) questionsRef.current = data.gameState.questions;
         if (data.gameState?.status === 'active') {
@@ -302,6 +326,13 @@ export function Arena({ roomPin, onStatusChange }) {
       }
       case 'player_joined':
         setPlayers(data.activePlayers || {});
+        if (data.profiles) setProfiles(data.profiles); // lobby-identity
+        if (data.teamCount !== undefined) setTeamCount(data.teamCount);
+        break;
+      case 'lobby_update': // lobby-identity: host changed teams
+        setPlayers(data.players || {});
+        setProfiles(data.profiles || {});
+        setTeamCount(data.teamCount || 0);
         break;
       case 'game_started':
       case 'question_active':
@@ -319,10 +350,12 @@ export function Arena({ roomPin, onStatusChange }) {
         break;
       case 'leaderboard_update':
         setLeaderboard(data.leaderboard || []);
+        setTeamBoard(data.teamBoard || []); // lobby-identity
         break;
       case 'game_over':
         setGameState((prev) => ({ ...prev, status: 'completed' }));
         setLeaderboard(data.finalLeaderboard || []);
+        setTeamBoard(data.teamBoard || []); // lobby-identity
         stopTimer();
         break;
       case 'kicked':
@@ -379,7 +412,20 @@ export function Arena({ roomPin, onStatusChange }) {
 
     const join = async (attempt) => {
       const stored = loadStoredPlayerSession();
+      const identity = loadStoredIdentity(); // lobby-identity
       try {
+        // lobby-identity: a new player picks nickname + avatar before joining (host is exempt)
+        if (!stored?.playerToken && !identity) {
+          const probeRes = await postJson('/api/game/join', { roomPin, username, userId, token: userToken, probe: true });
+          let probe = null;
+          try { probe = await probeRes.json(); } catch (e) { /* ignore */ }
+          if (cancelled) return;
+          if (probe?.success && probe.data?.needsIdentity) {
+            setRetryInfo(null);
+            setConnectionState('IDENTITY');
+            return;
+          }
+        }
         const res = await postJson('/api/game/join', {
           roomPin,
           username,
@@ -387,6 +433,8 @@ export function Arena({ roomPin, onStatusChange }) {
           token: userToken,
           rejoinPlayerId: stored?.playerId,
           rejoinToken: stored?.playerToken,
+          nickname: identity?.nickname,
+          avatar: identity?.avatar,
         });
         let data = null;
         try { data = await res.json(); } catch (e) { /* non-JSON error body */ }
@@ -629,6 +677,19 @@ export function Arena({ roomPin, onStatusChange }) {
     );
   }
 
+  if (connectionState === 'IDENTITY') { // lobby-identity
+    const cu = authService.getCurrentUser();
+    return frame(
+      <div className="arena-center">
+        <LobbyIdentity
+          defaultName={defaultNickname({ fullName: cu?.name || cu?.full_name, email: username })}
+          initialAvatar={defaultAvatar(username)}
+          onSubmit={submitIdentity}
+        />
+      </div>,
+    );
+  }
+
   if (connectionState === 'NOT_FOUND') {
     return frame(
       <div className="arena-center">
@@ -689,6 +750,7 @@ export function Arena({ roomPin, onStatusChange }) {
   /* Lobby */
   if (status === 'lobby' || status === 'connecting') {
     const names = Object.values(players);
+    const myProfile = profiles[playerId] || {}; // lobby-identity
     const playerCount = names.length;
     const myName = displayName(username);
     return frame(
@@ -705,18 +767,19 @@ export function Arena({ roomPin, onStatusChange }) {
         ) : (
           <>
             <h1>You&rsquo;re in</h1>
-            <div className="arena-chip"><Avatar name={username} size={32} /><span>{myName}</span></div>
+            <div className="arena-chip">{myProfile.avatar ? <AvatarBadge avatar={myProfile.avatar} size={32} /> : <Avatar name={username} size={32} />}<span>{myProfile.nickname || myName}</span></div>
             <p role="status">Waiting for host to launch. The game starts automatically.</p>
           </>
         )}
         <div className="arena-count" role="status"><Users size={20} aria-hidden="true" /> {playerCount} verified {playerCount === 1 ? 'player' : 'players'} in lobby</div>
         {playerCount > 0 && (
           <div className="arena-chips">
-            {names.map((p, i) => (
-              <span className="arena-chip" key={`${p}-${i}`}><Avatar name={p} size={28} /><span>{displayName(p)}</span></span>
+            {Object.entries(players).map(([pid, p]) => (
+              <span className="arena-chip" key={pid}>{profiles[pid]?.avatar ? <AvatarBadge avatar={profiles[pid].avatar} size={28} /> : <Avatar name={p} size={28} />}<span>{displayName(p)}</span></span>
             ))}
           </div>
         )}
+        {isHost && <TeamsPanel teamCount={teamCount} profiles={profiles} busy={hostBusy} onSetTeams={setTeamsAction} onMove={moveToTeam} />}
         {isHost && (
           <>
             {hostError && <Alert variant="error" className="arena-alert">{hostError}</Alert>}
@@ -751,6 +814,7 @@ export function Arena({ roomPin, onStatusChange }) {
         ) : (
           <>
             <Podium leaderboard={leaderboard} myId={playerId} myName={username} />
+            <TeamBoard teamBoard={teamBoard} />
             {rest.length > 0 && (
               <section className="arena-board arena-results" aria-label="Full results">
                 <h3>All players</h3>
@@ -760,6 +824,7 @@ export function Arena({ roomPin, onStatusChange }) {
                     return (
                       <li key={p.playerId || i} className={`board-row${me ? ' is-me' : ''}`}>
                         <span className="rank">{i + 4}</span>
+                        {p.avatar && <AvatarBadge avatar={p.avatar} size={24} />}
                         <span className="name" title={p.username}>{me ? 'You' : displayName(p.username)}</span>
                         <span className="pts">{p.score}</span>
                       </li>
@@ -863,6 +928,7 @@ export function Arena({ roomPin, onStatusChange }) {
         </div>
 
         <Leaderboard leaderboard={leaderboard} myId={playerId} myName={username} />
+        <TeamBoard teamBoard={teamBoard} />
       </div>
 
       {showSheet && (

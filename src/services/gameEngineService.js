@@ -5,6 +5,7 @@ import { quizService, normalizeTimeLimit } from './quizService.js';
 import { signAuthToken, verifyAuthToken, hmacSeed } from '../utils/cryptoUtils.js';
 import { decodeQuestionRow, stripAnswerKey, orderingPermutation, mapShownToOriginal, isAnswerCorrect, isAnswerShapeValid, describeCorrectAnswer } from '../shared/questionTypes.js';
 import { reportService } from './reportService.js';
+import { lobbyIdentityService } from './lobbyIdentityService.js'; // lobby-identity
 
 // Resilient in-memory session registry for zero-downtime offline/test execution
 export const inMemorySessions = new Map();
@@ -269,7 +270,7 @@ export const gameEngineService = {
    * mapping for logged-in users) or freshly minted server-side, so a client
    * can never choose/guess/squat another player's identity.
    */
-  async joinPlayer(roomPin, { username, userId, rejoinPlayerId, rejoinToken }) {
+  async joinPlayer(roomPin, { username, userId, rejoinPlayerId, rejoinToken, nickname, avatar, probe }) {
     const metaKey = `room:${roomPin}:meta`;
     const exists = await redis.exists(metaKey);
     if (!exists) {
@@ -278,6 +279,11 @@ export const gameEngineService = {
 
     const meta = await redis.hgetall(metaKey);
     const isHost = userId === meta.host_id;
+
+    // lobby-identity: validate the optional nickname/avatar up front (400 on bad input);
+    // a probe (no registration) lets the client decide whether to show the identity step.
+    const identityInput = lobbyIdentityService.validateInput({ nickname, avatar });
+    if (probe && !isHost) return { probe: true, isHost: false, roomPin, gameState: { status: meta.status || 'lobby' } };
 
     const playersKey = `room:${roomPin}:players`;
     const accountPlayersKey = `room:${roomPin}:account_players`;
@@ -331,9 +337,14 @@ export const gameEngineService = {
       }
 
       playerToken = signPlayerToken(roomPin, playerId);
+
+      // lobby-identity: store nickname/avatar/team (kept on rejoin unless a new one is sent)
+      await lobbyIdentityService.upsertProfile(roomPin, playerId, { ...identityInput, identity: username });
     }
 
-    const activePlayers = await redis.hgetall(playersKey);
+    // lobby-identity: public names only (never raw emails) + profiles/teams for the lobby UI
+    const lobby = await lobbyIdentityService.snapshot(roomPin);
+    const activePlayers = lobby.players;
 
     // Fetch cached questions (stripped of correct_option for clients)
     let questions = [];
@@ -361,8 +372,10 @@ export const gameEngineService = {
       roomPin,
       playerId,
       playerToken,
-      username,
+      username: playerId ? (lobby.profiles[playerId]?.nickname || username) : username,
       players: activePlayers,
+      profiles: lobby.profiles, // lobby-identity
+      teamCount: lobby.teamCount, // lobby-identity
       gameState: {
         status: meta.status || 'lobby',
         currentQuestionIndex: parseInt(meta.current_question || '0', 10),
@@ -754,7 +767,7 @@ export const gameEngineService = {
   /**
    * Fetches real-time cached leaderboard from Redis (including Anti-Cheat stats).
    */
-  async getLeaderboard(roomPin) {
+  async getLeaderboard(roomPin, { internal = false } = {}) {
     const scoresHash = await redis.hgetall(`room:${roomPin}:scores`);
     const playersHash = await redis.hgetall(`room:${roomPin}:players`);
     const apHash = await redis.hgetall(`room:${roomPin}:action_points`);
@@ -800,7 +813,25 @@ export const gameEngineService = {
       // Deterministic final fallback: alphabetical by username / playerId
       return (a.username || a.playerId).localeCompare(b.username || b.playerId);
     });
-    return leaderboard;
+    // lobby-identity: attach nickname/avatar/team. Public rows show the nickname as
+    // `username` (never the raw email); `internal` keeps the identity for DB flushes.
+    const { rows } = await lobbyIdentityService.decorate(roomPin, leaderboard);
+    return internal ? rows : rows.map((r) => ({ ...r, username: r.nickname }));
+  },
+
+  /** lobby-identity: may this caller read the room's leaderboard? (room player token or room host token) */
+  async canViewRoom(roomPin, { playerToken, hostToken }) {
+    if (playerToken && verifyPlayerToken(playerToken, roomPin)) return true;
+    const decoded = hostToken ? verifyAuthToken(hostToken) : null;
+    if (!decoded?.userId) return false;
+    const meta = await redis.hgetall(`room:${roomPin}:meta`);
+    return Boolean(meta && meta.host_id === decoded.userId);
+  },
+
+  /** lobby-identity: team leaderboard (average score per team) for a leaderboard array. */
+  async getTeamBoard(roomPin, leaderboard) {
+    const count = await lobbyIdentityService.getTeamCount(roomPin);
+    return count ? lobbyIdentityService.teamBoard(leaderboard, count) : [];
   },
 
   /**
@@ -820,7 +851,8 @@ export const gameEngineService = {
     }
 
     const sessionId = meta.session_id;
-    const leaderboard = await this.getLeaderboard(roomPin);
+    const leaderboard = await this.getLeaderboard(roomPin, { internal: true });
+    const teamBoard = await this.getTeamBoard(roomPin, leaderboard); // lobby-identity
     const reportCtx = await reportService.collectForTeardown(roomPin); // [reports]
 
     // 1. Update Game Session Status in Supabase
@@ -847,11 +879,18 @@ export const gameEngineService = {
           action_points_earned: p.actionPoints,
           violation_logs: p.violationLogs || [],
           correct_count: reportCtx.correctByPlayer[p.playerId] || 0, // [reports]
+          nickname: p.nickname, avatar: p.avatar, team: p.team, // lobby-identity (needs migration)
         });
         reportCtx.userIds[p.playerId] = userProfile.id; // [reports]
       }
 
-      const { error: bulkErr } = await reportService.upsertResults(resultsPayload); // [reports] retries without correct_count if unmigrated
+      let { error: bulkErr } = await reportService.upsertResults(resultsPayload); // [reports] retries without correct_count if unmigrated
+
+      // lobby-identity: migration pending (undefined column) -> retry without the new columns
+      if (bulkErr && ['42703', 'PGRST204'].includes(bulkErr.code)) {
+        const legacy = resultsPayload.map(({ nickname, avatar, team, ...rest }) => rest);
+        ({ error: bulkErr } = await supabase.from('session_results').upsert(legacy, { onConflict: 'session_id, player_id' }));
+      }
 
       if (bulkErr) {
         console.error(`[Game Engine] Bulk teardown insert error: ${bulkErr.message}`);
@@ -884,6 +923,7 @@ export const gameEngineService = {
     }
 
     await redis.del(...keysToDelete);
+    await lobbyIdentityService.clear(roomPin); // lobby-identity
 
     // Keep the in-memory session registry (used as the last-resort PIN lookup
     // fallback for mock/demo quizzes that never get a real DB row) in sync with
@@ -899,7 +939,8 @@ export const gameEngineService = {
     return {
       sessionId,
       roomPin,
-      finalLeaderboard: leaderboard,
+      finalLeaderboard: leaderboard.map((r) => ({ ...r, username: r.nickname })), // lobby-identity: no raw emails
+      teamBoard,
     };
   }
 };
