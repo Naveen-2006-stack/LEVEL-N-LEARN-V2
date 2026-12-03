@@ -1,0 +1,26 @@
+.id-avatar { --size: 32px; width: var(--size); height: var(--size); flex: none; display: inline-grid; place-items: center; border-radius: 50%; background: var(--team, var(--sheet)); border: var(--bw-hair) solid var(--line); font-size: calc(var(--size) * 0.55); line-height: 1; }
+.id-form { display: grid; gap: 16px; width: min(420px, 100%); text-align: left; }
+.id-form h1, .id-form p { margin: 0; }
+.id-avatars { border: 0; padding: 0; margin: 0; min-width: 0; }
+.id-avatars legend { font-weight: 700; margin-bottom: 8px; padding: 0; }
+.id-avatar-grid { display: grid; grid-template-columns: repeat(6, 1fr); gap: 8px; }
+.id-avatar-option { display: grid; place-items: center; padding: 4px; background: var(--paper); border: var(--bw) solid var(--line); border-radius: var(--r-card); cursor: pointer; }
+.id-avatar-option.is-selected { border-color: var(--brand); background: color-mix(in srgb, var(--brand) 12%, var(--paper)); }
+.id-avatar-option:focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; }
+@media (max-width: 420px) { .id-avatar-grid { grid-template-columns: repeat(4, 1fr); } }
+
+.teams-panel { width: min(520px, 100%); display: grid; gap: 12px; text-align: left; background: var(--paper); border: var(--bw) solid var(--line); border-radius: var(--r-card); padding: 16px; }
+.teams-panel h2 { margin: 0; font-size: 18px; }
+.teams-controls { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.teams-roster { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; max-height: 240px; overflow: auto; }
+.teams-roster li { display: flex; align-items: center; gap: 8px; border-left: 6px solid var(--team, var(--line)); padding-left: 8px; }
+.teams-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 700; }
+
+.team-board { display: grid; gap: 8px; }
+.team-board h3 { margin: 0; }
+.team-board ol { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+.team-board li { display: flex; align-items: center; gap: 8px; }
+.team-swatch { width: 14px; height: 14px; border-radius: 50%; background: var(--team); border: var(--bw-hair) solid var(--ink); flex: none; }
+.team-board .name { flex: 1; min-width: 0; font-weight: 700; }
+.team-board .name small { font-weight: 400; }
+.team-board .pts { font-weight: 800; }

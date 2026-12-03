@@ -96,6 +96,9 @@ export const schemas = {
       token: optStr(2048),
       rejoinPlayerId: optStr(128),
       rejoinToken: optStr(2048),
+      nickname: optStr(100),
+      avatar: optStr(32),
+      probe: z.boolean().optional(),
     }),
   },
   hostAction: {
@@ -103,6 +106,9 @@ export const schemas = {
       roomPin: z.unknown().optional(),
       actionType: optStr(40),
       token: optStr(2048),
+      teamCount: z.coerce.number().int().min(0).max(6).optional(), // lobby-identity
+      playerId: optStr(128),
+      team: optStr(32),
     }),
   },
   violation: {
