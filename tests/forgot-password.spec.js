@@ -2,6 +2,9 @@ import { test, expect } from '@playwright/test';
 import fs from 'fs';
 import path from 'path';
 
+// Registration / password reset persist to real Supabase. In CI without secrets, skip cleanly.
+test.skip(!!process.env.CI && !process.env.SUPABASE_SERVICE_ROLE_KEY, 'needs SUPABASE_SERVICE_ROLE_KEY (real database)');
+
 /**
  * LevelNLearn V2 — Comprehensive Forgot Password & Reset Password Test Suite
  * Covers UI, API, Cryptographic Token Security, Password Update Execution,

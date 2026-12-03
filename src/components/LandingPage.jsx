@@ -4,6 +4,8 @@ import { Sparkles, BarChart3, ShieldCheck, Trophy, ArrowRight, ListChecks } from
 import AuthDrawer from './AuthDrawer.jsx';
 import AppShell from './common/AppShell.jsx';
 import { Button, Card, PinInput, AnswerOption, TimerRing, ProgressBar, Alert } from './common/UIComponents.jsx';
+import { track } from '../utils/analytics.js';
+import OfflineBanner from './common/OfflineBanner.jsx';
 import authService from '../services/authService.js';
 import '../styles/globals.css';
 import '../styles/pages/landing.css';
@@ -61,6 +63,7 @@ export function LandingPage() {
         setRoomPinError(res.error || 'No active quiz was found for this PIN. Check the number and try again.');
         return;
       }
+      track('join_game');
       if (!currentUser) openAuth('signin', cleanPin);
       else navigate(`/arena/${cleanPin}`);
     } catch {
@@ -88,6 +91,7 @@ export function LandingPage() {
                 aria-labelledby="lp-join-title"
               >
                 <h2 id="lp-join-title">Have a PIN? Join now</h2>
+                <OfflineBanner />
                 <PinInput
                   value={roomPin}
                   onChange={onPinChange}

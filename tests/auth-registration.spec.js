@@ -1,5 +1,8 @@
 import { test, expect } from '@playwright/test';
 
+// Registration / password reset persist to real Supabase. In CI without secrets, skip cleanly.
+test.skip(!!process.env.CI && !process.env.SUPABASE_SERVICE_ROLE_KEY, 'needs SUPABASE_SERVICE_ROLE_KEY (real database)');
+
 /**
  * PLAYWRIGHT AGENT C — Registration & Database Integrity Suite
  * Tests registration behaviors:

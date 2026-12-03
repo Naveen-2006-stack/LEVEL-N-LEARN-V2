@@ -6,6 +6,7 @@ import {
 } from 'lucide-react';
 import authService from '../services/authService.js';
 import { useAntiCheat } from '../hooks/useAntiCheat.js';
+import { track } from '../utils/analytics.js';
 import { supabase, supabaseConfigured } from '../lib/supabaseClient.js';
 import {
   Alert, Avatar, Button, Skeleton, Modal, AnswerOption, TimerRing, ProgressBar, EmptyState,
@@ -281,6 +282,7 @@ export function Arena({ roomPin, onStatusChange }) {
         setLeaderboard(data.leaderboard || []);
         break;
       case 'game_over':
+        track('finish_game');
         setGameState((prev) => ({ ...prev, status: 'completed' }));
         setLeaderboard(data.finalLeaderboard || []);
         stopTimer();

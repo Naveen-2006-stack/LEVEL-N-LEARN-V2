@@ -12,6 +12,10 @@ import { quizRoutes } from './routes/quizRoutes.js';
 import { gameRoutes } from './routes/gameRoutes.js';
 import { checkRedisHealth, closeRedis, redisReady } from './config/redis.js';
 import { rateLimits } from './utils/rateLimits.js';
+import { initServerSentry, captureServerError, monitoringCsp } from './utils/observability.js';
+
+await initServerSentry();
+const extraCsp = monitoringCsp();
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -52,11 +56,11 @@ await server.register(fastifyHelmet, {
 const supabaseOrigin = (() => { try { return new URL(config.supabase.url).origin; } catch { return ''; } })();
 const spaCsp = [
   "default-src 'self'",
-  "script-src 'self'",
+  `script-src 'self' ${extraCsp.script.join(' ')}`.trim(),
   "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
   "font-src 'self' https://fonts.gstatic.com data:",
   "img-src 'self' data: blob: https:",
-  `connect-src 'self' ${supabaseOrigin} ${supabaseOrigin.replace(/^http/, 'ws')} https://*.supabase.co wss://*.supabase.co`.replace(/\s+/g, ' '),
+  `connect-src 'self' ${supabaseOrigin} ${supabaseOrigin.replace(/^http/, 'ws')} https://*.supabase.co wss://*.supabase.co ${extraCsp.connect.join(' ')}`.replace(/\s+/g, ' '),
   "frame-ancestors 'none'",
   "base-uri 'self'",
   "form-action 'self'",
@@ -199,6 +203,7 @@ server.setErrorHandler((err, request, reply) => {
   const code = err.code && !err.code.startsWith('FST_') && /^[A-Z_]+$/.test(err.code) ? err.code : (CODE_BY_STATUS[status] || (status >= 500 ? 'INTERNAL_ERROR' : 'BAD_REQUEST'));
 
   if (status >= 500) {
+    captureServerError(err);
     request.log.error({ err: { message: err.message, stack: config.isProd ? undefined : err.stack }, url: redactUrl(request.raw.url) }, 'Unhandled request error');
   }
   const message = status >= 500 && config.isProd ? 'Internal server error' : err.message;
