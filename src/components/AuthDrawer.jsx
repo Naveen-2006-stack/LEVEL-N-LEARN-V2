@@ -2,14 +2,14 @@ import React, { useState, useEffect, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Eye, EyeOff } from 'lucide-react';
 import authService from '../services/authService.js';
+import { useT } from '../i18n/index.jsx';
 import { Drawer, Button, TextInput, Field, Alert } from './common/UIComponents.jsx';
 import '../styles/globals.css';
 import '../styles/pages/auth.css';
 
-const DOMAIN_ERROR = 'Use your official @srmist.edu.in email address.';
-
 /** Password field with a show/hide toggle. */
 function PasswordInput({ label, show, onToggle, disabled, required, ...props }) {
+  const t = useT();
   return (
     <Field label={label} required={required}>
       {(ctl) => (
@@ -20,7 +20,7 @@ function PasswordInput({ label, show, onToggle, disabled, required, ...props }) 
             size="sm"
             className="btn-icon auth-toggle"
             onClick={onToggle}
-            aria-label={show ? 'Hide password' : 'Show password'}
+            aria-label={show ? t('auth.hidePassword') : t('auth.showPassword')}
             aria-pressed={show}
             disabled={disabled}
             icon={show ? <EyeOff size={20} aria-hidden="true" /> : <Eye size={20} aria-hidden="true" />}
@@ -37,6 +37,8 @@ function PasswordInput({ label, show, onToggle, disabled, required, ...props }) 
  */
 export function AuthDrawer({ isOpen, onClose, initialTab = 'signin', pendingRoomPin = '' }) {
   const navigate = useNavigate();
+  const t = useT();
+  const DOMAIN_ERROR = t('auth.domainError');
 
   const [activeTab, setActiveTab] = useState(initialTab); // 'signin' | 'register' | 'forgot-password'
   const [email, setEmail] = useState('');
@@ -88,12 +90,12 @@ export function AuthDrawer({ isOpen, onClose, initialTab = 'signin', pendingRoom
     try {
       const { error } = await authService.requestPasswordReset(email);
       if (error) {
-        setErrorMessage(error.message || 'Failed to send reset link.');
+        setErrorMessage(error.message || t('auth.resetFailed'));
       } else {
-        setSuccessMessage('If an account exists for this email, password reset instructions will be sent.');
+        setSuccessMessage(t('auth.resetSent'));
       }
     } catch (err) {
-      setErrorMessage(err.message || 'Network error occurred while requesting password reset.');
+      setErrorMessage(err.message || t('auth.resetNetwork'));
     } finally {
       setIsLoading(false);
     }
@@ -115,7 +117,7 @@ export function AuthDrawer({ isOpen, onClose, initialTab = 'signin', pendingRoom
       const { data, error } = await authService.login(email, password);
 
       if (error) {
-        setErrorMessage(error.message || 'Invalid email or password.');
+        setErrorMessage(error.message || t('auth.invalidCreds'));
       } else if (data?.user) {
         onClose();
         if (pendingRoomPin) {
@@ -127,7 +129,7 @@ export function AuthDrawer({ isOpen, onClose, initialTab = 'signin', pendingRoom
         }
       }
     } catch (err) {
-      setErrorMessage(err.message || 'Authentication error occurred.');
+      setErrorMessage(err.message || t('auth.signinError'));
     } finally {
       setIsLoading(false);
     }
@@ -144,11 +146,11 @@ export function AuthDrawer({ isOpen, onClose, initialTab = 'signin', pendingRoom
       return;
     }
     if (password !== confirmPassword) {
-      setErrorMessage('Passwords do not match.');
+      setErrorMessage(t('auth.mismatch'));
       return;
     }
     if (password.length < 6) {
-      setErrorMessage('Password must be at least 6 characters long.');
+      setErrorMessage(t('auth.tooShort'));
       return;
     }
 
@@ -162,19 +164,19 @@ export function AuthDrawer({ isOpen, onClose, initialTab = 'signin', pendingRoom
         setActiveTab('signin');
         setPassword('');
         setConfirmPassword('');
-        setSuccessMessage('Campus account created. Sign in with your password.');
+        setSuccessMessage(t('auth.created'));
       }
     } catch (err) {
-      setErrorMessage(err.message || 'Registration error occurred.');
+      setErrorMessage(err.message || t('auth.registerError'));
     } finally {
       setIsLoading(false);
     }
   };
 
-  const titles = { signin: 'Sign in', register: 'Create your account', 'forgot-password': 'Reset your password' };
+  const titles = { signin: t('auth.titleSignin'), register: t('auth.titleRegister'), 'forgot-password': t('auth.titleForgot') };
   const emailField = (extra = {}) => (
     <TextInput
-      label="SRMIST email"
+      label={t('auth.email')}
       type="email"
       placeholder="netid@srmist.edu.in"
       value={email}
@@ -188,15 +190,15 @@ export function AuthDrawer({ isOpen, onClose, initialTab = 'signin', pendingRoom
   );
 
   return (
-    <Drawer open={isOpen} onClose={onClose} title={titles[activeTab] || 'Sign in'} className="auth-drawer-panel">
+    <Drawer open={isOpen} onClose={onClose} title={titles[activeTab] || t('auth.titleSignin')} className="auth-drawer-panel">
       <div className="auth-body" ref={bodyRef}>
         {activeTab !== 'forgot-password' && (
-          <div className="tab-switcher auth-tabs" role="group" aria-label="Account">
+          <div className="tab-switcher auth-tabs" role="group" aria-label={t('auth.account')}>
             <button type="button" className={`tab-btn ${activeTab === 'signin' ? 'active' : ''}`} aria-pressed={activeTab === 'signin'} onClick={() => handleTabSwitch('signin')}>
-              Sign In
+              {t('auth.tabSignin')}
             </button>
             <button type="button" className={`tab-btn ${activeTab === 'register' ? 'active' : ''}`} aria-pressed={activeTab === 'register'} onClick={() => handleTabSwitch('register')}>
-              Register
+              {t('auth.tabRegister')}
             </button>
           </div>
         )}
@@ -206,13 +208,13 @@ export function AuthDrawer({ isOpen, onClose, initialTab = 'signin', pendingRoom
 
         {activeTab === 'forgot-password' && (
           <form onSubmit={handleForgotPassword} className="auth-form">
-            <p className="auth-lede">Enter your registered SRMIST email and we will send reset instructions.</p>
+            <p className="auth-lede">{t('auth.forgotLede')}</p>
             {emailField({ id: 'forgot-password-email-input' })}
             <Button type="submit" id="send-reset-link-btn" block loading={isLoading} disabled={!isSrmistDomain}>
-              {isLoading ? 'Sending...' : 'Send reset link'}
+              {isLoading ? t('auth.sending') : t('auth.sendReset')}
             </Button>
             <Button type="button" id="back-to-signin-btn" variant="secondary" block onClick={() => handleTabSwitch('signin')}>
-              Back to sign in
+              {t('auth.back')}
             </Button>
           </form>
         )}
@@ -221,8 +223,8 @@ export function AuthDrawer({ isOpen, onClose, initialTab = 'signin', pendingRoom
           <form onSubmit={handleSignIn} className="auth-form">
             {emailField()}
             <PasswordInput
-              label="Password"
-              placeholder="Your password"
+              label={t('auth.password')}
+              placeholder={t('auth.passwordPh')}
               value={password}
               onChange={(e) => setPassword(e.target.value)}
               required
@@ -233,11 +235,11 @@ export function AuthDrawer({ isOpen, onClose, initialTab = 'signin', pendingRoom
             />
             <div className="auth-row">
               <button type="button" id="forgot-password-link" className="auth-link" onClick={() => handleTabSwitch('forgot-password')}>
-                Forgot password?
+                {t('auth.forgot')}
               </button>
             </div>
             <Button type="submit" block loading={isLoading} disabled={!isSrmistDomain}>
-              {isLoading ? 'Signing in...' : 'Sign In & Continue'}
+              {isLoading ? t('auth.signingIn') : t('auth.signinBtn')}
             </Button>
           </form>
         )}
@@ -245,9 +247,9 @@ export function AuthDrawer({ isOpen, onClose, initialTab = 'signin', pendingRoom
         {activeTab === 'register' && (
           <form onSubmit={handleRegister} className="auth-form">
             <TextInput
-              label="Full name"
+              label={t('auth.fullName')}
               type="text"
-              placeholder="e.g. Rahul Sharma"
+              placeholder={t('auth.fullNamePh')}
               value={fullName}
               onChange={(e) => setFullName(e.target.value)}
               required
@@ -256,8 +258,8 @@ export function AuthDrawer({ isOpen, onClose, initialTab = 'signin', pendingRoom
             />
             {emailField()}
             <PasswordInput
-              label="Password"
-              placeholder="At least 6 characters"
+              label={t('auth.password')}
+              placeholder={t('auth.newPasswordPh')}
               value={password}
               onChange={(e) => setPassword(e.target.value)}
               required
@@ -267,8 +269,8 @@ export function AuthDrawer({ isOpen, onClose, initialTab = 'signin', pendingRoom
               onToggle={() => setShowPassword((s) => !s)}
             />
             <PasswordInput
-              label="Confirm password"
-              placeholder="Repeat your password"
+              label={t('auth.confirm')}
+              placeholder={t('auth.confirmPh')}
               value={confirmPassword}
               onChange={(e) => setConfirmPassword(e.target.value)}
               required
@@ -278,12 +280,12 @@ export function AuthDrawer({ isOpen, onClose, initialTab = 'signin', pendingRoom
               onToggle={() => setShowPassword((s) => !s)}
             />
             <Button type="submit" block loading={isLoading} disabled={!isSrmistDomain}>
-              {isLoading ? 'Creating account...' : 'Create campus account'}
+              {isLoading ? t('auth.creating') : t('auth.createBtn')}
             </Button>
           </form>
         )}
 
-        <p className="auth-foot">Accounts are limited to SRMIST email addresses. Students can join a quiz with a PIN once signed in.</p>
+        <p className="auth-foot">{t('auth.foot')}</p>
       </div>
     </Drawer>
   );

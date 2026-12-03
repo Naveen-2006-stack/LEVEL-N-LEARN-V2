@@ -4,6 +4,8 @@ import { LogOut, Menu, X, LayoutDashboard, ShieldAlert, ChevronDown } from 'luci
 import authService from '../../services/authService.js';
 import ConnectionIndicator from './ConnectionIndicator.jsx';
 import { Avatar, Logo } from './UIComponents.jsx';
+import PrefsControls from './PrefsControls.jsx';
+import { useT } from '../../i18n/index.jsx';
 import '../../styles/globals.css';
 
 /**
@@ -12,6 +14,7 @@ import '../../styles/globals.css';
  */
 export function AppShell({ children, connectionStatus = 'CONNECTED', onOpenAuth = null }) {
   const navigate = useNavigate();
+  const t = useT();
   const location = useLocation();
   const currentUser = authService.getCurrentUser();
   const [menuOpen, setMenuOpen] = useState(false);
@@ -50,29 +53,29 @@ export function AppShell({ children, connectionStatus = 'CONNECTED', onOpenAuth 
 
   return (
     <div className="app">
-      <a className="skip-link" href="#main">Skip to content</a>
+      <a className="skip-link" href="#main">{t('shell.skip')}</a>
 
       <header className="app-header">
         <div className="app-header-inner">
           <a
             className="app-brand logo"
             href={currentUser ? '/dashboard' : '/'}
-            aria-label="LevelNLearn home"
+            aria-label={t('shell.homeAria')}
             onClick={(e) => { e.preventDefault(); navigate(currentUser ? '/dashboard' : '/'); }}
           >
             <span className="mark" aria-hidden="true" />
             <span>LevelNLearn</span>
           </a>
 
-          <nav className="app-nav" aria-label="Main">
+          <nav className="app-nav" aria-label={t('shell.mainNav')}>
             {currentUser && (
               <>
                 <button type="button" className="nav-link" aria-current={current('/dashboard')} onClick={() => go('/dashboard')}>
-                  <LayoutDashboard aria-hidden="true" /> Dashboard
+                  <LayoutDashboard aria-hidden="true" /> {t('shell.dashboard')}
                 </button>
                 {isSuperAdmin && (
                   <button type="button" className="nav-link" aria-current={current('/admin-console')} onClick={() => go('/admin-console')}>
-                    <ShieldAlert aria-hidden="true" /> Admin console
+                    <ShieldAlert aria-hidden="true" /> {t('shell.admin')}
                   </button>
                 )}
               </>
@@ -81,6 +84,7 @@ export function AppShell({ children, connectionStatus = 'CONNECTED', onOpenAuth 
 
           <div className="app-actions">
             <ConnectionIndicator status={connectionStatus} />
+            <PrefsControls className="hide-mobile" />
 
             {currentUser ? (
               <div className="account hide-mobile" ref={accountRef}>
@@ -97,16 +101,16 @@ export function AppShell({ children, connectionStatus = 'CONNECTED', onOpenAuth 
                 </button>
                 {accountOpen && (
                   <div className="account-menu" role="menu">
-                    <div className="menu-email">Signed in as {currentUser.email}</div>
-                    <button type="button" role="menuitem" className="menu-item" onClick={() => go('/dashboard')}><LayoutDashboard aria-hidden="true" /> Dashboard</button>
-                    <button type="button" role="menuitem" className="menu-item is-danger" onClick={handleLogout}><LogOut aria-hidden="true" /> Sign out</button>
+                    <div className="menu-email">{t('shell.signedInAs', { email: currentUser.email })}</div>
+                    <button type="button" role="menuitem" className="menu-item" onClick={() => go('/dashboard')}><LayoutDashboard aria-hidden="true" /> {t('shell.dashboard')}</button>
+                    <button type="button" role="menuitem" className="menu-item is-danger" onClick={handleLogout}><LogOut aria-hidden="true" /> {t('shell.signOut')}</button>
                   </div>
                 )}
               </div>
             ) : (
               <div className="cluster hide-mobile" style={{ '--gap': '10px' }}>
-                <button id="nav-signin-btn" type="button" className="btn btn-secondary btn-sm" onClick={() => onOpenAuth && onOpenAuth('signin')}>Sign in</button>
-                <button id="nav-register-btn" type="button" className="btn btn-primary btn-sm" onClick={() => onOpenAuth && onOpenAuth('register')}>Register</button>
+                <button id="nav-signin-btn" type="button" className="btn btn-secondary btn-sm" onClick={() => onOpenAuth && onOpenAuth('signin')}>{t('shell.signIn')}</button>
+                <button id="nav-register-btn" type="button" className="btn btn-primary btn-sm" onClick={() => onOpenAuth && onOpenAuth('register')}>{t('shell.register')}</button>
               </div>
             )}
 
@@ -114,7 +118,7 @@ export function AppShell({ children, connectionStatus = 'CONNECTED', onOpenAuth 
               ref={menuBtn}
               type="button"
               className="btn btn-secondary btn-sm btn-icon menu-btn"
-              aria-label={menuOpen ? 'Close menu' : 'Open menu'}
+              aria-label={menuOpen ? t('shell.closeMenu') : t('shell.openMenu')}
               aria-expanded={menuOpen}
               aria-controls="mobile-menu"
               onClick={() => setMenuOpen((o) => !o)}
@@ -126,17 +130,18 @@ export function AppShell({ children, connectionStatus = 'CONNECTED', onOpenAuth 
 
         {menuOpen && (
           <div id="mobile-menu" className="mobile-panel">
+            <PrefsControls />
             {currentUser ? (
               <>
-                <div className="small" style={{ overflowWrap: 'anywhere' }}>Signed in as <strong>{currentUser.email}</strong></div>
-                <button type="button" className="menu-item" onClick={() => go('/dashboard')}><LayoutDashboard aria-hidden="true" /> Dashboard</button>
-                {isSuperAdmin && <button type="button" className="menu-item" onClick={() => go('/admin-console')}><ShieldAlert aria-hidden="true" /> Admin console</button>}
-                <button type="button" className="menu-item is-danger" onClick={handleLogout}><LogOut aria-hidden="true" /> Sign out</button>
+                <div className="small" style={{ overflowWrap: 'anywhere' }}>{t('shell.signedInAs', { email: currentUser.email })}</div>
+                <button type="button" className="menu-item" onClick={() => go('/dashboard')}><LayoutDashboard aria-hidden="true" /> {t('shell.dashboard')}</button>
+                {isSuperAdmin && <button type="button" className="menu-item" onClick={() => go('/admin-console')}><ShieldAlert aria-hidden="true" /> {t('shell.admin')}</button>}
+                <button type="button" className="menu-item is-danger" onClick={handleLogout}><LogOut aria-hidden="true" /> {t('shell.signOut')}</button>
               </>
             ) : (
               <>
-                <button type="button" className="btn btn-secondary btn-block" onClick={() => auth('signin')}>Sign in</button>
-                <button type="button" className="btn btn-primary btn-block" onClick={() => auth('register')}>Register</button>
+                <button type="button" className="btn btn-secondary btn-block" onClick={() => auth('signin')}>{t('shell.signIn')}</button>
+                <button type="button" className="btn btn-primary btn-block" onClick={() => auth('register')}>{t('shell.register')}</button>
               </>
             )}
           </div>
@@ -147,8 +152,8 @@ export function AppShell({ children, connectionStatus = 'CONNECTED', onOpenAuth 
 
       <footer className="app-footer">
         <div className="app-footer-inner">
-          <span>LevelNLearn, live quizzes for SRMIST classrooms.</span>
-          <span>Restricted to verified SRMIST accounts.</span>
+          <span>{t('shell.footerTag')}</span>
+          <span>{t('shell.footerRestricted')}</span>
         </div>
       </footer>
     </div>

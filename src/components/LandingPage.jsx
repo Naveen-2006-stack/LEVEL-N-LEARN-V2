@@ -5,28 +5,15 @@ import AuthDrawer from './AuthDrawer.jsx';
 import AppShell from './common/AppShell.jsx';
 import { Button, Card, PinInput, AnswerOption, TimerRing, ProgressBar, Alert } from './common/UIComponents.jsx';
 import authService from '../services/authService.js';
+import { useT } from '../i18n/index.jsx';
 import '../styles/globals.css';
 import '../styles/pages/landing.css';
 
-const HOST_STEPS = [
-  { title: 'Create or generate', text: 'Write your questions, or paste notes or a topic and let AI draft a quiz you can edit.' },
-  { title: 'Share the PIN', text: 'Start a session. Students join from any phone or laptop with a 6-digit PIN.' },
-  { title: 'Watch live results', text: 'See who answered, how the class is doing and the leaderboard as it happens.' },
-];
-const STUDENT_STEPS = [
-  { title: 'Enter the PIN', text: 'Type the 6-digit PIN your lecturer shows on screen.' },
-  { title: 'Sign in with SRMIST email', text: 'Use your campus email so your results are saved to your name.' },
-  { title: 'Answer and climb', text: 'Pick an answer before the timer runs out. Faster correct answers score more.' },
-];
-const FEATURES = [
-  { icon: Sparkles, title: 'AI quiz generation', text: 'Turn lecture notes or a topic into a ready-to-edit set of questions in seconds.' },
-  { icon: Trophy, title: 'Live leaderboard', text: 'Rankings update after every question so the whole room stays in the game.' },
-  { icon: ShieldCheck, title: 'Fair play checks', text: 'Switching tabs during a question is detected and shown to the host.' },
-  { icon: BarChart3, title: 'Per-question results', text: 'See which questions the class got wrong to know what to revisit.' },
-];
+const FEATURE_ICONS = [Sparkles, Trophy, ShieldCheck, BarChart3];
 
 export function LandingPage() {
   const navigate = useNavigate();
+  const t = useT();
   const currentUser = authService.getCurrentUser();
 
   const [isDrawerOpen, setIsDrawerOpen] = useState(false);
@@ -50,21 +37,21 @@ export function LandingPage() {
     const cleanPin = (pinValue || '').replace(/\D/g, '');
     setRoomPinError('');
 
-    if (!cleanPin) { setRoomPinError('Enter the 6-digit PIN shown on your lecturer’s screen.'); return; }
-    if (cleanPin.length !== 6) { setRoomPinError('A quiz PIN has 6 digits.'); return; }
+    if (!cleanPin) { setRoomPinError(t('landing.pinEmpty')); return; }
+    if (cleanPin.length !== 6) { setRoomPinError(t('landing.pinLength')); return; }
 
     busy.current = true;
     setIsValidatingPin(true);
     try {
       const res = await authService.validateRoomPin(cleanPin);
       if (!res.success) {
-        setRoomPinError(res.error || 'No active quiz was found for this PIN. Check the number and try again.');
+        setRoomPinError(res.error || t('landing.pinNotFound'));
         return;
       }
       if (!currentUser) openAuth('signin', cleanPin);
       else navigate(`/arena/${cleanPin}`);
     } catch {
-      setRoomPinError('Could not reach the quiz. Check your connection and try again.');
+      setRoomPinError(t('landing.pinNetwork'));
     } finally {
       busy.current = false;
       setIsValidatingPin(false);
@@ -79,51 +66,51 @@ export function LandingPage() {
         <section className="lp-hero">
           <div className="container lp-hero-grid">
             <div className="lp-hero-copy">
-              <p className="lp-kicker">Live quizzes for SRMIST classrooms</p>
-              <h1>Join a quiz with a PIN. Host one in minutes.</h1>
+              <p className="lp-kicker">{t('landing.kicker')}</p>
+              <h1>{t('landing.title')}</h1>
 
               <form
                 className="lp-join"
                 onSubmit={(e) => { e.preventDefault(); joinWithPin(roomPin); }}
                 aria-labelledby="lp-join-title"
               >
-                <h2 id="lp-join-title">Have a PIN? Join now</h2>
+                <h2 id="lp-join-title">{t('landing.joinTitle')}</h2>
                 <PinInput
                   value={roomPin}
                   onChange={onPinChange}
                   onComplete={joinWithPin}
                   disabled={isValidatingPin}
                   invalid={!!roomPinError}
-                  label="Quiz PIN"
+                  label={t('landing.pinLabel')}
                 />
                 <div aria-live="polite">
                   {roomPinError && <Alert variant="error">{roomPinError}</Alert>}
                 </div>
                 <Button type="submit" id="submit-join-pin-btn" size="lg" block loading={isValidatingPin} iconRight={!isValidatingPin ? <ArrowRight aria-hidden="true" /> : undefined}>
-                  {isValidatingPin ? 'Checking PIN...' : 'Join quiz'}
+                  {isValidatingPin ? t('landing.checking') : t('landing.join')}
                 </Button>
               </form>
 
               <div className="lp-host-cta">
-                <span className="muted">Teaching a class?</span>
+                <span className="muted">{t('landing.teaching')}</span>
                 <Button variant="secondary" onClick={() => openAuth('signin')} icon={<ListChecks aria-hidden="true" />}>
-                  Host a quiz
+                  {t('landing.host')}
                 </Button>
               </div>
             </div>
 
-            <div className="lp-preview stage" role="img" aria-label="Preview of a live quiz question with four answer options">
+            <div className="lp-preview stage" role="img" aria-label={t('landing.previewAria')}>
               <div className="lp-preview-top">
-                <span className="lp-preview-count">Question 3 of 10</span>
+                <span className="lp-preview-count">{t('landing.previewCount')}</span>
                 <TimerRing seconds={14} total={20} size={52} />
               </div>
-              <ProgressBar value={3} max={10} label="Quiz progress" />
-              <p className="lp-preview-q">Which data structure uses first in, first out order?</p>
-              <div className="opts" aria-hidden="true">
-                <AnswerOption letter="A" tabIndex={-1}>Stack</AnswerOption>
-                <AnswerOption letter="B" tabIndex={-1} selected>Queue</AnswerOption>
-                <AnswerOption letter="C" tabIndex={-1}>Binary tree</AnswerOption>
-                <AnswerOption letter="D" tabIndex={-1}>Hash map</AnswerOption>
+              <ProgressBar value={3} max={10} label={t('landing.previewProgress')} />
+              <p className="lp-preview-q">{t('landing.previewQ')}</p>
+              <div className="opts" aria-hidden="true" inert>
+                <AnswerOption letter="A" tabIndex={-1}>{t('landing.previewA')}</AnswerOption>
+                <AnswerOption letter="B" tabIndex={-1} selected>{t('landing.previewB')}</AnswerOption>
+                <AnswerOption letter="C" tabIndex={-1}>{t('landing.previewC')}</AnswerOption>
+                <AnswerOption letter="D" tabIndex={-1}>{t('landing.previewD')}</AnswerOption>
               </div>
             </div>
           </div>
@@ -131,21 +118,21 @@ export function LandingPage() {
 
         <section className="band band-sheet" aria-labelledby="lp-how">
           <div className="container stack stack-lg">
-            <h2 id="lp-how">How it works</h2>
+            <h2 id="lp-how">{t('landing.how')}</h2>
             <div className="lp-how-grid">
               <Card as="div" className="lp-how-card">
-                <h3>For hosts</h3>
+                <h3>{t('landing.forHosts')}</h3>
                 <ol className="lp-steps">
-                  {HOST_STEPS.map((s) => (
-                    <li key={s.title}><div><h4>{s.title}</h4><p className="small">{s.text}</p></div></li>
+                  {[1, 2, 3].map((n) => (
+                    <li key={n}><div><h4>{t(`landing.host.${n}.title`)}</h4><p className="small">{t(`landing.host.${n}.text`)}</p></div></li>
                   ))}
                 </ol>
               </Card>
               <Card as="div" className="lp-how-card">
-                <h3>For students</h3>
+                <h3>{t('landing.forStudents')}</h3>
                 <ol className="lp-steps">
-                  {STUDENT_STEPS.map((s) => (
-                    <li key={s.title}><div><h4>{s.title}</h4><p className="small">{s.text}</p></div></li>
+                  {[1, 2, 3].map((n) => (
+                    <li key={n}><div><h4>{t(`landing.student.${n}.title`)}</h4><p className="small">{t(`landing.student.${n}.text`)}</p></div></li>
                   ))}
                 </ol>
               </Card>
@@ -155,13 +142,13 @@ export function LandingPage() {
 
         <section className="band" aria-labelledby="lp-features">
           <div className="container stack stack-lg">
-            <h2 id="lp-features">Built for the lecture hall</h2>
+            <h2 id="lp-features">{t('landing.features')}</h2>
             <ul className="lp-features">
-              {FEATURES.map(({ icon: Icon, title, text }) => (
-                <li key={title} className="lp-feature">
+              {FEATURE_ICONS.map((Icon, i) => (
+                <li key={i} className="lp-feature">
                   <span className="lp-feature-icon"><Icon size={24} aria-hidden="true" /></span>
-                  <h3>{title}</h3>
-                  <p className="small">{text}</p>
+                  <h3>{t(`landing.f${i + 1}.title`)}</h3>
+                  <p className="small">{t(`landing.f${i + 1}.text`)}</p>
                 </li>
               ))}
             </ul>
@@ -171,12 +158,12 @@ export function LandingPage() {
         <section className="band lp-closing stage" aria-labelledby="lp-closing">
           <div className="container lp-closing-inner">
             <div className="stack">
-              <h2 id="lp-closing">Ready for your next class?</h2>
-              <p className="lede">Sign in with your SRMIST email to host a quiz, or enter a PIN above to join one.</p>
+              <h2 id="lp-closing">{t('landing.closingTitle')}</h2>
+              <p className="lede">{t('landing.closingText')}</p>
             </div>
             <div className="cluster">
-              <Button variant="highlight" size="lg" onClick={() => openAuth('register')}>Create an account</Button>
-              <Button variant="secondary" size="lg" onClick={() => openAuth('signin')}>Host a quiz</Button>
+              <Button variant="highlight" size="lg" onClick={() => openAuth('register')}>{t('landing.createAccount')}</Button>
+              <Button variant="secondary" size="lg" onClick={() => openAuth('signin')}>{t('landing.host')}</Button>
             </div>
           </div>
         </section>
