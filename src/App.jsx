@@ -6,6 +6,11 @@ import SuperAdminConsole from './components/SuperAdminConsole.jsx';
 import Arena from './components/Arena.jsx';
 import ResetPasswordPage from './components/ResetPasswordPage.jsx';
 import AppShell from './components/common/AppShell.jsx';
+import ProgressPage from './components/progress/ProgressPage.jsx';
+import CourseLeaderboard from './components/progress/CourseLeaderboard.jsx';
+import JoinByLink from './components/arena/JoinByLink.jsx';
+import HomeworkPlayer from './components/homework/HomeworkPlayer.jsx';
+import HomeworkPage from './components/homework/HomeworkPage.jsx';
 import authService from './services/authService.js';
 import './styles/globals.css';
 
@@ -80,6 +85,13 @@ export function App() {
           }
         />
 
+        {/* Student progress: XP, streaks, badges, course leaderboard */}
+        <Route path="/progress" element={<RequireAuth><ProgressPage /></RequireAuth>} />
+        <Route path="/progress/course" element={<RequireAuth><CourseLeaderboard /></RequireAuth>} />
+        <Route path="/progress/course/:course" element={<RequireAuth><CourseLeaderboard /></RequireAuth>} />
+        {/* QR / share link: /join/:pin -> sign in if needed, then the arena */}
+        <Route path="/join/:pin" element={<JoinByLink />} />
+
         {/* Protected Arena Route */}
         <Route
           path="/arena/:roomPin"
@@ -89,6 +101,10 @@ export function App() {
             </RequireAuth>
           }
         />
+
+        {/* Self-paced homework: player (sign-in handled inside) and host list */}
+        <Route path="/hw/:code" element={<HomeworkPlayer />} />
+        <Route path="/homework" element={<RequireAuth><HomeworkPage /></RequireAuth>} />
 
         {/* Restricted Super Admin Console Route */}
         <Route

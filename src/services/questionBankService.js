@@ -36,7 +36,7 @@ export async function searchQuestionBank(userId, { q, tag, course, type, limit =
 
   // In-memory fallback store (owned only)
   const memoryQuestions = [];
-  for (const mq of quizService.getInMemoryQuizzes()) {
+  for (const mq of await quizService.getInMemoryQuizzes()) {
     if (mq.creator_id !== userId) continue;
     quizzes.set(mq.id, { id: mq.id, title: mq.title, course: mq.course || null, tags: mq.tags || [], shared_role: null });
     for (const row of mq.questions || []) memoryQuestions.push(row);

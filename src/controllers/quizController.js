@@ -1,5 +1,6 @@
 import { quizService } from '../services/quizService.js';
 import { generateAndPersistQuiz } from '../services/llm/llmEngine.js';
+import { generateSingleQuestion } from '../services/llm/questionGenerator.js';
 import { gameEngineService, inMemorySessions } from '../services/gameEngineService.js';
 import { supabase } from '../config/supabase.js';
 import { redis } from '../config/redis.js';
@@ -567,9 +568,9 @@ export const quizController = {
         return reply.code(401).send({ success: false, error: 'Authentication required to generate a quiz' });
       }
 
-      const { lessonNotes, topic, numQuestions } = request.body || {};
+      const { lessonNotes, topic, numQuestions, sourceText, sourceName, difficulty, bloomLevel } = request.body || {};
 
-      if (!lessonNotes && !topic) {
+      if (!lessonNotes && !topic && !sourceText) {
         return reply.code(400).send({
           success: false,
           error: 'Either lessonNotes or topic must be provided for AI generation',
@@ -578,9 +579,10 @@ export const quizController = {
 
       const result = await generateAndPersistQuiz({
         creatorId: decoded.userId,
-        lessonNotes: lessonNotes || topic,
-        topic: topic || 'Custom Topic',
+        lessonNotes: lessonNotes || sourceText || topic,
+        topic: topic || sourceName || 'Custom Topic',
         numQuestions: parseInt(numQuestions || '5', 10),
+        sourceText, sourceName, difficulty, bloomLevel,
       });
 
       return reply.code(201).send({
@@ -593,6 +595,30 @@ export const quizController = {
         success: false,
         error: err.message,
       });
+    }
+  },
+
+  /**
+   * POST /api/quizzes/generate/question - one new AI question (nothing persisted)
+   */
+  async generateAIQuestion(request, reply) {
+    try {
+      const decoded = getVerifiedIdentity(request);
+      if (!decoded || !decoded.userId) {
+        return reply.code(401).send({ success: false, error: 'Authentication required to generate a question' });
+      }
+      const { topic, sourceText, sourceName, difficulty, bloomLevel, avoid, existing } = request.body || {};
+      if (!topic && !sourceText && !existing?.question_text) {
+        return reply.code(400).send({ success: false, error: 'A topic, source text or existing question is required' });
+      }
+      const result = await generateSingleQuestion({
+        topic: topic || sourceName, sourceText, sourceName,
+        difficulty: difficulty || 'medium', bloomLevel: bloomLevel || 'understand',
+        avoid: avoid || [], existing: existing || null,
+      });
+      return reply.send({ success: true, data: result });
+    } catch (err) {
+      return reply.code(err.statusCode || 500).send({ success: false, error: err.message });
     }
   },
 

@@ -33,10 +33,10 @@ test.describe('LevelNLearn Final Release-Candidate Journey', () => {
   });
 
   test('Full journey: login -> lobby -> both questions -> final results -> refresh -> end session -> PIN dead', async () => {
-    test.setTimeout(60000);
+    test.setTimeout(120000);
     // Host login
     await hostPage.goto(BASE_URL);
-    await hostPage.click('button:has-text("Sign In")');
+    await hostPage.click('#nav-signin-btn');
     await hostPage.waitForSelector('input[type="email"]');
     await hostPage.fill('input[type="email"]', 'hostuser@srmist.edu.in');
     await hostPage.fill('input[type="password"]', 'password123');
@@ -50,7 +50,8 @@ test.describe('LevelNLearn Final Release-Candidate Journey', () => {
 
     // Players join
     await player1Page.goto(BASE_URL);
-    await player1Page.fill('input[placeholder="ENTER 6-DIGIT PIN"]', pin);
+    await player1Page.locator('.pin-box').first().click();
+    await player1Page.keyboard.type(pin);
     await player1Page.click('button:has-text("Join")');
     await player1Page.waitForSelector('input[type="email"]');
     await player1Page.fill('input[type="email"]', 'player1@srmist.edu.in');
@@ -59,7 +60,8 @@ test.describe('LevelNLearn Final Release-Candidate Journey', () => {
     await player1Page.waitForURL('**/arena/*');
 
     await player2Page.goto(BASE_URL);
-    await player2Page.fill('input[placeholder="ENTER 6-DIGIT PIN"]', pin);
+    await player2Page.locator('.pin-box').first().click();
+    await player2Page.keyboard.type(pin);
     await player2Page.click('button:has-text("Join")');
     await player2Page.waitForSelector('input[type="email"]');
     await player2Page.fill('input[type="email"]', 'player2@srmist.edu.in');
@@ -68,7 +70,7 @@ test.describe('LevelNLearn Final Release-Candidate Journey', () => {
     await player2Page.waitForURL('**/arena/*');
 
     await hostPage.waitForTimeout(1000);
-    await expect(hostPage.locator('text=2 Verified Players in Lobby')).toBeVisible();
+    await expect(hostPage.locator('text=2 verified players in lobby')).toBeVisible();
 
     // Start game
     await hostPage.click('button:has-text("Start Arena Competition")');
@@ -95,12 +97,14 @@ test.describe('LevelNLearn Final Release-Candidate Journey', () => {
     await player2Page.locator('.arena-option-btn[data-option-index="0"]').click();
 
     // Host ends the session (final question completion path for this demo quiz)
-    await expect(hostPage.locator('button:has-text("End Game Early")')).toBeVisible();
-    await hostPage.click('button:has-text("End Game Early")');
+    // On the last question the host sees "End game" (enabled once the timer reaches 0)
+    const endGameBtn = hostPage.getByRole('button', { name: 'End game', exact: true });
+    await expect(endGameBtn).toBeEnabled({ timeout: 20000 });
+    await endGameBtn.click();
 
-    await expect(hostPage.locator('text=Arena Match Finished!')).toBeVisible({ timeout: 10000 });
-    await expect(player1Page.locator('text=Arena Match Finished!')).toBeVisible({ timeout: 10000 });
-    await expect(player2Page.locator('text=Arena Match Finished!')).toBeVisible({ timeout: 10000 });
+    await expect(hostPage.locator('text=Game over')).toBeVisible({ timeout: 10000 });
+    await expect(player1Page.locator('text=Game over')).toBeVisible({ timeout: 10000 });
+    await expect(player2Page.locator('text=Game over')).toBeVisible({ timeout: 10000 });
 
     // Refresh at results -- must not crash, duplicate, or reset
     await player1Page.reload();

@@ -13,6 +13,7 @@
     "check": "node --check src/server.js && node --check api/server.js && for f in src/routes/*.js src/controllers/*.js src/config/*.js src/utils/*.js src/services/*.js src/services/llm/*.js; do node --check \"$f\" || exit 1; done",
     "test": "playwright test",
     "test:redis": "node scripts/test-redis.js",
+    "test:fallback-store": "node scripts/test-fallback-store.js",
     "test:multiplayer": "playwright test tests/multiplayer.spec.js"
   },
   "dependencies": {
@@ -27,9 +28,12 @@
     "framer-motion": "^13.0.0",
     "groq-sdk": "^0.15.0",
     "ioredis": "^5.4.2",
+    "jszip": "3.10.1",
     "lucide-react": "^1.30.0",
     "nodemailer": "^10.5.0",
+    "pdfjs-dist": "6.5.438",
     "pg": "^8.23.0",
+    "qrcode": "1.5.4",
     "react": "^19.2.8",
     "react-dom": "^19.2.8",
     "react-router-dom": "^7.18.2",

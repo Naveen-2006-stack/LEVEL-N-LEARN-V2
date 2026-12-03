@@ -24,6 +24,7 @@ export async function quizRoutes(fastify, opts) {
 
   // AI Multi-LLM Generator Trigger (auth required, strict per-user limit)
   fastify.post('/quizzes/generate', { preHandler: validate(schemas.generateQuiz), config: { rateLimit: rateLimits.generate } }, quizController.generateAIQuiz);
+  fastify.post('/quizzes/generate/question', { preHandler: validate(schemas.generateQuestion), config: { rateLimit: rateLimits.generate } }, quizController.generateAIQuestion);
 
   // Live Session Creation, PIN Validation & Anti-Cheat V2 Direct Submission
   fastify.post('/sessions', { preHandler: validate(schemas.createSession) }, quizController.createGameSession);

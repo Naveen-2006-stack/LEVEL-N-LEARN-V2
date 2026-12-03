@@ -22,6 +22,7 @@ export const rateLimits = {
   global: { max: envInt('RATE_LIMIT_MAX', 600) * (config.isProd ? 1 : 5), timeWindow: '1 minute' },
   auth: limit(envInt('RATE_LIMIT_AUTH_MAX', 20)),
   join: limit(envInt('RATE_LIMIT_JOIN_MAX', 120)),
+  progress: limit(envInt('RATE_LIMIT_PROGRESS_MAX', 60)),
   // Gameplay is keyed per player/host + room (decoded from the signed token), so a
   // 300-student class behind one NAT does not share a bucket. Requests with no
   // valid token fall back to a generous per-IP ceiling. The token is in the body,
@@ -50,6 +51,28 @@ export const rateLimits = {
       const token = header && header.startsWith('Bearer ') ? header.slice(7) : request.query?.token || request.body?.token;
       const decoded = verifyAuthToken(token);
       return decoded?.userId ? `bank:${decoded.userId}` : request.ip;
+    },
+  },
+
+  // Question image uploads: per signed-in user (falls back to IP).
+  upload: {
+    ...limit(envInt('RATE_LIMIT_UPLOAD_MAX', 30)),
+    keyGenerator(request) {
+      const header = request.headers?.authorization;
+      const decoded = header && header.startsWith('Bearer ') ? verifyAuthToken(header.slice(7)) : null;
+      return decoded?.userId ? `upload:${decoded.userId}` : `upload-ip:${request.ip}`;
+    },
+  },
+
+  // Self-paced homework: host management is modest, student play is per user (NAT-friendly).
+  homeworkHost: limit(envInt('RATE_LIMIT_HOMEWORK_HOST_MAX', 60)),
+  homeworkPlay: {
+    timeWindow: '1 minute',
+    max: (request, key) => (String(key).startsWith('ip:') ? ipCeiling : envInt('RATE_LIMIT_HOMEWORK_PLAY_MAX', 120) * mult),
+    keyGenerator(request) {
+      const header = request.headers?.authorization;
+      const decoded = header && header.startsWith('Bearer ') ? verifyAuthToken(header.slice(7)) : null;
+      return decoded?.userId ? `hw:${decoded.userId}` : `ip:${request.ip}`;
     },
   },
 
