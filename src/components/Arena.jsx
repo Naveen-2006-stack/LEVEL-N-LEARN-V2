@@ -13,7 +13,13 @@ import {
 import '../styles/globals.css';
 import '../styles/pages/arena.css';
 
-const QUESTION_SECONDS = 15;
+// Fallback round length when a question carries no time_limit_seconds
+// (matches the server default in quizService.normalizeTimeLimit).
+const DEFAULT_QUESTION_SECONDS = 20;
+const limitSecondsOf = (value) => {
+  const n = Math.round(Number(value));
+  return Number.isFinite(n) && n > 0 ? Math.min(300, Math.max(5, n)) : DEFAULT_QUESTION_SECONDS;
+};
 const MAX_RETRIES = 6;
 const LETTERS = ['A', 'B', 'C', 'D'];
 const CONFETTI_COLORS = ['var(--av-1)', 'var(--av-2)', 'var(--av-3)', 'var(--av-4)', 'var(--av-5)', 'var(--av-6)'];
@@ -119,7 +125,10 @@ export function Arena({ roomPin, onStatusChange }) {
   const [streak, setStreak] = useState(0);
   const [ap, setAp] = useState(0);
   const [streakMessage, setStreakMessage] = useState('');
-  const [timeLeft, setTimeLeft] = useState(QUESTION_SECONDS);
+  const [timeLeft, setTimeLeft] = useState(DEFAULT_QUESTION_SECONDS);
+  const [questionSeconds, setQuestionSeconds] = useState(DEFAULT_QUESTION_SECONDS);
+  const limitMsRef = useRef(DEFAULT_QUESTION_SECONDS * 1000);
+  const questionsRef = useRef([]);
   const [rankStart, setRankStart] = useState(null);
   const [exitOpen, setExitOpen] = useState(false);
   const [hostBusy, setHostBusy] = useState(false);
@@ -156,6 +165,7 @@ export function Arena({ roomPin, onStatusChange }) {
   }, [userId, gameState?.hostId]);
   isHostRef.current = isHost;
   questionIndexRef.current = gameState.currentQuestionIndex;
+  questionsRef.current = gameState.questions || questionsRef.current;
   leaderboardRef.current = leaderboard;
   playerIdRef.current = playerId;
 
@@ -202,7 +212,7 @@ export function Arena({ roomPin, onStatusChange }) {
       playerToken: playerTokenRef.current,
       questionIndex: questionIndexRef.current,
       selectedOption: -1,
-      responseTimeMs: QUESTION_SECONDS * 1000,
+      responseTimeMs: limitMsRef.current,
     }).then((res) => res.json()).then((data) => {
       if (data?.success) applyAnswerResult(data, true);
       else setAnswerFeedback({ isCorrect: false, pointsAwarded: 0, correctOption: null, timedOut: true });
@@ -211,13 +221,21 @@ export function Arena({ roomPin, onStatusChange }) {
     });
   }, [roomPin, postJson, applyAnswerResult]);
 
-  const startTimer = useCallback((questionIndex) => {
+  // limitSeconds: the question's own time limit (falls back to the cached
+  // question list, then the default). remainingMs: server-reported time left,
+  // used when (re)joining mid-question so the countdown is not reset.
+  const startTimer = useCallback((questionIndex, limitSeconds, remainingMs) => {
     stopTimer();
     timerQuestionRef.current = questionIndex;
-    startedAtRef.current = Date.now();
-    setTimeLeft(QUESTION_SECONDS);
+    const seconds = limitSecondsOf(limitSeconds ?? questionsRef.current?.[questionIndex]?.time_limit_seconds);
+    const limitMs = seconds * 1000;
+    limitMsRef.current = limitMs;
+    setQuestionSeconds(seconds);
+    const left = Number.isFinite(remainingMs) ? Math.min(limitMs, Math.max(0, remainingMs)) : limitMs;
+    startedAtRef.current = Date.now() - (limitMs - left);
+    setTimeLeft(Math.ceil(left / 1000));
     timerRef.current = setInterval(() => {
-      const remaining = Math.max(0, Math.ceil((QUESTION_SECONDS * 1000 - (Date.now() - startedAtRef.current)) / 1000));
+      const remaining = Math.max(0, Math.ceil((limitMsRef.current - (Date.now() - startedAtRef.current)) / 1000));
       setTimeLeft(remaining);
       if (remaining <= 0) {
         stopTimer();
@@ -252,11 +270,13 @@ export function Arena({ roomPin, onStatusChange }) {
         }
         setPlayers(data.activePlayers || {});
         setGameState(data.gameState);
+        if (Array.isArray(data.gameState?.questions)) questionsRef.current = data.gameState.questions;
         if (data.gameState?.status === 'active') {
           const idx = data.gameState.currentQuestionIndex || 0;
           if (timerQuestionRef.current !== idx || !timerRef.current) {
             if (timerQuestionRef.current !== idx) resetQuestionState();
-            startTimer(idx);
+            const rem = data.gameState.remainingMs;
+            startTimer(idx, undefined, typeof rem === 'number' ? rem : undefined);
           }
         } else if (data.gameState?.status === 'completed') {
           stopTimer();
@@ -271,7 +291,7 @@ export function Arena({ roomPin, onStatusChange }) {
         setGameState((prev) => ({ ...prev, status: data.status, currentQuestionIndex: data.currentQuestionIndex }));
         resetQuestionState();
         setRankStart(null);
-        startTimer(data.currentQuestionIndex);
+        startTimer(data.currentQuestionIndex, data.timeLimitSeconds);
         break;
       case 'answer_result':
         // Room-wide broadcast: ignore other players' results. The player's own
@@ -430,7 +450,7 @@ export function Arena({ roomPin, onStatusChange }) {
   const submitAnswer = useCallback((optionIndex) => {
     if (answeredRef.current || isHostRef.current || !playerTokenRef.current) return;
     const elapsed = Date.now() - startedAtRef.current;
-    if (elapsed >= QUESTION_SECONDS * 1000) return;
+    if (elapsed >= limitMsRef.current) return;
     answeredRef.current = true;
     setHasAnswered(true);
     setSelectedOption(optionIndex);
@@ -440,13 +460,13 @@ export function Arena({ roomPin, onStatusChange }) {
       playerToken: playerTokenRef.current,
       questionIndex: questionIndexRef.current,
       selectedOption: optionIndex,
-      responseTimeMs: Math.max(0, Math.min(QUESTION_SECONDS * 1000, elapsed)),
+      responseTimeMs: Math.max(0, Math.min(limitMsRef.current, elapsed)),
     }).then((res) => res.json()).then((data) => {
       if (data?.success) applyAnswerResult(data);
       else throw new Error(data?.error || 'Answer was not accepted.');
     }).catch((err) => {
       // Let the player try again if the request never landed and time remains.
-      if (Date.now() - startedAtRef.current < QUESTION_SECONDS * 1000) {
+      if (Date.now() - startedAtRef.current < limitMsRef.current) {
         answeredRef.current = false;
         setHasAnswered(false);
         setSelectedOption(null);
@@ -740,7 +760,7 @@ export function Arena({ roomPin, onStatusChange }) {
               <span className="arena-qn">Question {qn} of {total || '?'}</span>
               <ProgressBar value={qn} max={Math.max(total, 1)} label="Question progress" />
             </div>
-            <TimerRing seconds={timeLeft} total={QUESTION_SECONDS} size={64} />
+            <TimerRing seconds={timeLeft} total={questionSeconds} size={64} />
           </div>
 
           {!isHost && (

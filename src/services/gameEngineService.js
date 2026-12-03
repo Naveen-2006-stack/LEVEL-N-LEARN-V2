@@ -1,7 +1,7 @@
 import crypto from 'crypto';
 import { redis } from '../config/redis.js';
 import { supabase } from '../config/supabase.js';
-import { quizService } from './quizService.js';
+import { quizService, normalizeTimeLimit } from './quizService.js';
 import { signAuthToken, verifyAuthToken } from '../utils/cryptoUtils.js';
 
 // Resilient in-memory session registry for zero-downtime offline/test execution
@@ -28,7 +28,26 @@ function verifyPlayerToken(token, roomPin) {
   return decoded;
 }
 
+// Latency allowance on top of a question's time limit before the server
+// rejects an answer as late.
+const LATENCY_GRACE_MS = 3000;
+
 export const gameEngineService = {
+  /**
+   * Round length in ms for question `index` of a room, from the cached
+   * questions' time_limit_seconds (default 20s when unknown).
+   */
+  async _questionWindowMs(roomPin, index) {
+    try {
+      const qStr = await redis.get(`room:${roomPin}:questions`);
+      if (qStr) {
+        const q = JSON.parse(qStr)[index];
+        if (q) return normalizeTimeLimit(q.time_limit_seconds) * 1000;
+      }
+    } catch { /* fall through to default */ }
+    return normalizeTimeLimit(undefined) * 1000;
+  },
+
   /**
    * Generates a unique 6-digit room PIN.
    */
@@ -325,6 +344,7 @@ export const gameEngineService = {
           options: q.options,
           difficulty_tier: q.difficulty_tier,
           image_url: q.image_url || null,
+          time_limit_seconds: normalizeTimeLimit(q.time_limit_seconds),
         }));
       }
     } catch (e) {}
@@ -340,8 +360,20 @@ export const gameEngineService = {
         currentQuestionIndex: parseInt(meta.current_question || '0', 10),
         hostId: meta.host_id,
         questions,
+        // Server-computed time left on the live question, so a player who
+        // (re)joins mid-round sees the real countdown, not a fresh one.
+        remainingMs: await this._remainingMs(roomPin, meta),
       }
     };
+  },
+
+  async _remainingMs(roomPin, meta) {
+    if (!meta || meta.status !== 'active') return null;
+    const startedAt = parseInt(meta.question_started_at || '0', 10);
+    if (!startedAt) return null;
+    const idx = parseInt(meta.current_question || '0', 10);
+    const windowMs = await this._questionWindowMs(roomPin, idx);
+    return Math.max(0, windowMs - (Date.now() - startedAt));
   },
 
   /**
@@ -373,7 +405,8 @@ export const gameEngineService = {
       inMemorySessions.set(roomPin, { ...inMemorySessions.get(roomPin), status: 'active', current_question: '0' });
     }
 
-    return { status: 'active', currentQuestionIndex: 0 };
+    const timeLimitSeconds = (await this._questionWindowMs(roomPin, 0)) / 1000;
+    return { status: 'active', currentQuestionIndex: 0, timeLimitSeconds };
   },
 
   /**
@@ -411,7 +444,8 @@ export const gameEngineService = {
     // Clear the answers set for the next question to allow new submissions
     await redis.del(`room:${roomPin}:answered:${currentIndex}`);
 
-    return { status: 'active', currentQuestionIndex: currentIndex };
+    const timeLimitSeconds = (await this._questionWindowMs(roomPin, currentIndex)) / 1000;
+    return { status: 'active', currentQuestionIndex: currentIndex, timeLimitSeconds };
   },
   /**
    * Anti-Cheat Engine: Records player violation breach in Redis.
@@ -504,8 +538,7 @@ export const gameEngineService = {
     // Time-up: the server owns the clock. Anything later than the question window
     // (+ grace for network latency) is rejected, and the claimed response time can
     // never be lower than what the server itself observed.
-    const QUESTION_WINDOW_MS = 20000;
-    const LATENCY_GRACE_MS = 3000;
+    const QUESTION_WINDOW_MS = await this._questionWindowMs(roomPin, qIndex);
     const startedAt = parseInt(meta.question_started_at || '0', 10);
     const serverElapsedMs = startedAt > 0 ? Math.max(0, Date.now() - startedAt) : null;
     if (serverElapsedMs !== null && serverElapsedMs > QUESTION_WINDOW_MS + LATENCY_GRACE_MS) {
@@ -584,8 +617,8 @@ export const gameEngineService = {
         isStreakActive = true;
       }
 
-      // Base points calculation: 1000 max base points scaled by response speed (within 20s)
-      const speedBonus = Math.max(0, 20000 - safeResponseTimeMs) / 20;
+      // Base points: 500 + up to 1000 speed bonus, scaled to this question's time limit
+      const speedBonus = (1000 * Math.max(0, QUESTION_WINDOW_MS - safeResponseTimeMs)) / QUESTION_WINDOW_MS;
       const basePoints = Math.round(500 + speedBonus);
       pointsAwarded = Math.round(basePoints * scoreMultiplier);
 

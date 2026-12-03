@@ -41,12 +41,20 @@ function friendlyError(message = '') {
 let uidCounter = 0;
 const uid = () => `q${Date.now().toString(36)}${(uidCounter += 1)}`;
 
+const TIME_LIMIT_OPTIONS = [5, 10, 15, 20, 30, 45, 60, 90, 120];
+const DEFAULT_TIME_LIMIT = 20;
+const validTimeLimit = (v) => {
+  const n = Number(v);
+  return v !== null && v !== '' && Number.isInteger(n) && n >= 5 && n <= 300 ? n : DEFAULT_TIME_LIMIT;
+};
+
 const blankQuestion = () => ({
   uid: uid(),
   question_text: '',
   options: ['', '', '', ''],
   correct_option: 0,
   difficulty_tier: 'medium',
+  time_limit_seconds: DEFAULT_TIME_LIMIT,
   image_url: null,
 });
 
@@ -60,6 +68,7 @@ const normalizeQuestion = (q) => {
     options: opts.slice(0, 4),
     correct_option: Number.isInteger(q.correct_option) && q.correct_option >= 0 && q.correct_option < 4 ? q.correct_option : 0,
     difficulty_tier: q.difficulty_tier || 'medium',
+    time_limit_seconds: validTimeLimit(q.time_limit_seconds),
     image_url: q.image_url || null,
   };
 };
@@ -67,8 +76,8 @@ const normalizeQuestion = (q) => {
 const snapshot = (title, description, questions) => JSON.stringify({
   title,
   description,
-  questions: questions.map(({ question_text, options, correct_option, difficulty_tier, image_url }) => (
-    { question_text, options, correct_option, difficulty_tier, image_url }
+  questions: questions.map(({ question_text, options, correct_option, difficulty_tier, time_limit_seconds, image_url }) => (
+    { question_text, options, correct_option, difficulty_tier, time_limit_seconds, image_url }
   )),
 });
 
@@ -299,6 +308,7 @@ export function QuizEditor({ quizId, isOpen, onClose, onQuizSaved, currentUser }
             options: kept.map((o) => o.text),
             correct_option: kept.findIndex((o) => o.idx === x.correct_option),
             difficulty_tier: x.difficulty_tier || 'medium',
+            time_limit_seconds: Number(validTimeLimit(x.time_limit_seconds)),
             image_url: x.image_url || null,
           };
         }),
@@ -693,6 +703,17 @@ export function QuizEditor({ quizId, isOpen, onClose, onQuizSaved, currentUser }
                 <option value="easy">Easy (10 pts)</option>
                 <option value="medium">Medium (15 pts)</option>
                 <option value="hard">Hard (25 pts)</option>
+              </Select>
+              <Select
+                label="Time limit"
+                hint="Seconds players get to answer."
+                value={String(validTimeLimit(q.time_limit_seconds))}
+                onChange={(e) => patchQuestion(qi, { time_limit_seconds: Number(e.target.value) })}
+              >
+                {(TIME_LIMIT_OPTIONS.includes(validTimeLimit(q.time_limit_seconds))
+                  ? TIME_LIMIT_OPTIONS
+                  : [...TIME_LIMIT_OPTIONS, validTimeLimit(q.time_limit_seconds)].sort((a, b) => a - b)
+                ).map((n) => <option key={n} value={n}>{n} s</option>)}
               </Select>
             </Card>
             <Card>

@@ -14,6 +14,18 @@ const QUIZZES_CACHE_FILE = path.resolve(__dirname, '../../.data/quizzes_cache.js
 const inMemoryUsers = new Map();
 const inMemoryQuizzes = new Map();
 
+// Per-question round length (seconds). Mirrors the DB CHECK on
+// questions.time_limit_seconds (migration 20261203000000).
+export const DEFAULT_TIME_LIMIT_SECONDS = 20;
+export const MIN_TIME_LIMIT_SECONDS = 5;
+export const MAX_TIME_LIMIT_SECONDS = 300;
+
+export function normalizeTimeLimit(value) {
+  const n = Math.round(Number(value));
+  if (!Number.isFinite(n) || n <= 0) return DEFAULT_TIME_LIMIT_SECONDS;
+  return Math.min(MAX_TIME_LIMIT_SECONDS, Math.max(MIN_TIME_LIMIT_SECONDS, n));
+}
+
 function saveQuizzesToDisk() {
   try {
     const dir = path.dirname(QUIZZES_CACHE_FILE);
@@ -478,6 +490,7 @@ export const quizService = {
       correct_option: correctIdx,
       difficulty_tier: difficulty,
       image_url: imageUrl,
+      time_limit_seconds: normalizeTimeLimit(q.time_limit_seconds),
     };
   },
 
@@ -523,6 +536,7 @@ export const quizService = {
             correct_option: q.correct_option,
             difficulty_tier: q.difficulty_tier,
             image_url: q.image_url || null,
+            time_limit_seconds: q.time_limit_seconds,
             created_at: new Date().toISOString(),
           }))
         };
@@ -540,6 +554,7 @@ export const quizService = {
       options: q.image_url ? { choices: q.options, image_url: q.image_url } : q.options,
       correct_option: q.correct_option,
       difficulty_tier: q.difficulty_tier,
+      time_limit_seconds: q.time_limit_seconds,
     }));
 
     // 3. Insert Questions Records
@@ -634,6 +649,7 @@ export const quizService = {
         correct_option: Number(q.correct_option),
         difficulty_tier: q.difficulty_tier || 'medium',
         image_url: img,
+        time_limit_seconds: normalizeTimeLimit(q.time_limit_seconds),
         created_at: q.created_at,
       };
     });
@@ -711,6 +727,7 @@ export const quizService = {
           correct_option: q.correct_option,
           difficulty_tier: q.difficulty_tier || 'medium',
           image_url: q.image_url || null,
+          time_limit_seconds: normalizeTimeLimit(q.time_limit_seconds),
           created_at: q.created_at || new Date().toISOString(),
         }));
       }
@@ -763,6 +780,7 @@ export const quizService = {
         options: q.image_url ? { choices: q.options, image_url: q.image_url } : q.options,
         correct_option: q.correct_option,
         difficulty_tier: q.difficulty_tier,
+        time_limit_seconds: q.time_limit_seconds,
       }));
 
       const { error: insErr } = await supabase
