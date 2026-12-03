@@ -33,3 +33,4 @@ test-results/
 
 # Local cache & data
 .data/
+dump.rdb
