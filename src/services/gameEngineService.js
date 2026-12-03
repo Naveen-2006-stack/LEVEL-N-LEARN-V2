@@ -340,8 +340,44 @@ export const gameEngineService = {
         currentQuestionIndex: parseInt(meta.current_question || '0', 10),
         hostId: meta.host_id,
         questions,
+        sound: meta.sound === '1',
       }
     };
+  },
+
+  /**
+   * Host-only: toggle "Sound for everyone" (room setting, stored in meta so late joiners get it).
+   */
+  async setRoomSound(roomPin, hostId, enabled) {
+    const metaKey = `room:${roomPin}:meta`;
+    const meta = await redis.hgetall(metaKey);
+    if (!meta || meta.host_id !== hostId) {
+      throw new Error('Unauthorized or invalid room');
+    }
+    await redis.hset(metaKey, 'sound', enabled ? '1' : '0');
+    return { sound: !!enabled };
+  },
+
+  /**
+   * Host-only live stats for the current question: AGGREGATE per-option counts only
+   * (never who picked what). Counts are bumped in processAnswerSubmission.
+   */
+  async getHostStats(roomPin, hostId) {
+    const meta = await redis.hgetall(`room:${roomPin}:meta`);
+    if (!meta || meta.host_id !== hostId) {
+      throw new Error('Unauthorized or invalid room');
+    }
+    const questionIndex = parseInt(meta.current_question || '0', 10);
+    const raw = await redis.hgetall(`room:${roomPin}:optcounts:${questionIndex}`) || {};
+    let optionCount = 0;
+    try {
+      const qStr = await redis.get(`room:${roomPin}:questions`);
+      if (qStr) optionCount = (JSON.parse(qStr)[questionIndex]?.options || []).length;
+    } catch { /* unknown */ }
+    if (!optionCount) optionCount = Math.max(0, ...Object.keys(raw).map((k) => parseInt(k, 10) + 1));
+    const counts = Array.from({ length: optionCount },(_, i) => parseInt(raw[i] || '0', 10));
+    const totalPlayers = await redis.hlen(`room:${roomPin}:players`);
+    return { questionIndex, counts, answered: counts.reduce((a, b) => a + b, 0), totalPlayers };
   },
 
   /**
@@ -409,7 +445,7 @@ export const gameEngineService = {
     });
 
     // Clear the answers set for the next question to allow new submissions
-    await redis.del(`room:${roomPin}:answered:${currentIndex}`);
+    await redis.del(`room:${roomPin}:answered:${currentIndex}`, `room:${roomPin}:optcounts:${currentIndex}`);
 
     return { status: 'active', currentQuestionIndex: currentIndex };
   },
@@ -551,6 +587,11 @@ export const gameEngineService = {
       }
     } catch (e) {
       console.warn(`[Game Engine] Failed to validate answer server-side:`, e.message);
+    }
+
+    // Aggregate per-option count for the host's projector view (no player identity stored).
+    if (selectedOption !== null && selectedOption !== undefined && Number.isInteger(Number(selectedOption)) && Number(selectedOption) >= 0 && Number(selectedOption) < 10) {
+      try { await redis.hincrby(`room:${roomPin}:optcounts:${qIndex}`, String(Number(selectedOption)), 1); } catch { /* best effort */ }
     }
 
     // Server-clamped response time: never trust the client's raw value, which can
@@ -743,7 +784,7 @@ export const gameEngineService = {
     
     // Clean up all question-answer sets (assuming max 50 questions as an arbitrary limit for cleanup)
     for (let i = 0; i < 50; i++) {
-      keysToDelete.push(`room:${roomPin}:answered:${i}`);
+      keysToDelete.push(`room:${roomPin}:answered:${i}`, `room:${roomPin}:optcounts:${i}`);
     }
 
     for (const p of leaderboard) {

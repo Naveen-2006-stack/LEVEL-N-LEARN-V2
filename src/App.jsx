@@ -6,6 +6,7 @@ import SuperAdminConsole from './components/SuperAdminConsole.jsx';
 import Arena from './components/Arena.jsx';
 import ResetPasswordPage from './components/ResetPasswordPage.jsx';
 import AppShell from './components/common/AppShell.jsx';
+import JoinByLink from './components/arena/JoinByLink.jsx';
 import authService from './services/authService.js';
 import './styles/globals.css';
 
@@ -79,6 +80,9 @@ export function App() {
             </RequireAuth>
           }
         />
+
+        {/* QR / share link: /join/:pin -> sign in if needed, then the arena */}
+        <Route path="/join/:pin" element={<JoinByLink />} />
 
         {/* Protected Arena Route */}
         <Route

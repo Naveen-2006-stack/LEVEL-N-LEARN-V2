@@ -106,6 +106,10 @@ export const gameController = {
           message: 'Next question is active'
         });
         return reply.send({ success: true });
+      } else if (actionType === 'set_sound') {
+        const result = await gameEngineService.setRoomSound(trimmedPin, hostId, request.body?.value === true);
+        await broadcastToRoom(trimmedPin, 'room_settings', { sound: result.sound });
+        return reply.send({ success: true, sound: result.sound });
       } else {
         return reply.code(400).send({ error: 'Unknown host action type' });
       }
@@ -113,6 +117,25 @@ export const gameController = {
       if (err.statusCode === 409) return reply.code(409).send({ success: false, error: err.message, code: err.code || 'CONFLICT' });
       const isAuthErr = err.message?.includes('Unauthorized') || err.message?.includes('invalid room');
       return reply.code(isAuthErr ? 403 : 500).send({ error: `Host action failed: ${err.message}` });
+    }
+  },
+
+  // Host-only aggregate answer counts for the current question (projector view).
+  hostStats: async (request, reply) => {
+    try {
+      const { roomPin, token } = request.body || {};
+      if (!roomPin || typeof roomPin !== 'string' || !roomPin.trim()) {
+        return reply.code(400).send({ error: 'Room PIN is required and cannot be empty' });
+      }
+      const decoded = verifyAuthToken(token);
+      if (!decoded || !decoded.userId) {
+        return reply.code(401).send({ error: 'Unauthorized: Invalid or missing host session token' });
+      }
+      const stats = await gameEngineService.getHostStats(roomPin.trim(), decoded.userId);
+      return reply.send({ success: true, data: stats });
+    } catch (err) {
+      const isAuthErr = err.message?.includes('Unauthorized') || err.message?.includes('invalid room');
+      return reply.code(isAuthErr ? 403 : 500).send({ error: `Failed to load stats: ${err.message}` });
     }
   },
 
