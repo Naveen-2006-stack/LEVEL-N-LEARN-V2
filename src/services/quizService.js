@@ -4,6 +4,7 @@ import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { hashPassword } from '../utils/cryptoUtils.js';
+import { normalizeQuestion, decodeQuestionRow, encodeOptionsEnvelope } from '../shared/questionTypes.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -449,36 +450,15 @@ export const quizService = {
     if (!q || typeof q !== 'object') {
       throw new Error(`Question at index ${idx} is invalid`);
     }
-    if (!q.question_text || typeof q.question_text !== 'string' || !q.question_text.trim()) {
-      throw new Error(`Question ${idx + 1} text is required`);
-    }
-    if (!Array.isArray(q.options) || q.options.length < 2) {
-      throw new Error(`Question ${idx + 1} must have at least 2 options`);
-    }
-    const cleanOptions = q.options.map(opt => (opt !== null && opt !== undefined ? String(opt).trim() : ''));
-    if (cleanOptions.some(opt => opt.length === 0)) {
-      throw new Error(`Question ${idx + 1} contains empty options`);
-    }
-    const correctIdx = Number(q.correct_option);
-    if (!Number.isInteger(correctIdx) || correctIdx < 0 || correctIdx >= cleanOptions.length) {
-      throw new Error(`Question ${idx + 1} has an invalid correct answer index`);
-    }
-    const validTiers = ['easy', 'medium', 'hard'];
-    const difficulty = (q.difficulty_tier && validTiers.includes(q.difficulty_tier.toLowerCase()))
-      ? q.difficulty_tier.toLowerCase()
-      : 'medium';
-
-    const imageUrl = (q.image_url && typeof q.image_url === 'string' && q.image_url.trim().length > 0)
-      ? q.image_url.trim()
+    // Single source of truth for every question type (see src/shared/questionTypes.js).
+    const normalized = normalizeQuestion(q, idx);
+    const imageUrl = (normalized.image_url && typeof normalized.image_url === 'string' && normalized.image_url.trim().length > 0)
+      ? normalized.image_url.trim()
       : null;
-
-    return {
-      question_text: q.question_text.trim(),
-      options: cleanOptions,
-      correct_option: correctIdx,
-      difficulty_tier: difficulty,
-      image_url: imageUrl,
-    };
+    const result = { ...normalized, image_url: imageUrl };
+    // Pass any per-question time limit through untouched.
+    if (q.time_limit_seconds !== undefined) result.time_limit_seconds = q.time_limit_seconds;
+    return result;
   },
 
   /**
@@ -523,6 +503,11 @@ export const quizService = {
             correct_option: q.correct_option,
             difficulty_tier: q.difficulty_tier,
             image_url: q.image_url || null,
+            question_type: q.question_type,
+            correct_options: q.correct_options,
+            accepted_answers: q.accepted_answers,
+            tags: q.tags,
+            ...(q.time_limit_seconds !== undefined ? { time_limit_seconds: q.time_limit_seconds } : {}),
             created_at: new Date().toISOString(),
           }))
         };
@@ -537,7 +522,7 @@ export const quizService = {
     const questionsPayload = validatedQuestions.map((q) => ({
       quiz_id: quiz.id,
       question_text: q.question_text,
-      options: q.image_url ? { choices: q.options, image_url: q.image_url } : q.options,
+      options: encodeOptionsEnvelope(q),
       correct_option: q.correct_option,
       difficulty_tier: q.difficulty_tier,
     }));
@@ -618,22 +603,20 @@ export const quizService = {
     }
 
     const parsedQuestions = (questions || []).map((q) => {
-      let opts = q.options;
-      let img = null;
-      if (opts && typeof opts === 'object' && !Array.isArray(opts)) {
-        img = opts.image_url || null;
-        opts = opts.choices || opts.options || [];
-      } else if (q.image_url) {
-        img = q.image_url;
-      }
+      const d = decodeQuestionRow(q);
       return {
         id: q.id,
         quiz_id: q.quiz_id,
         question_text: q.question_text,
-        options: Array.isArray(opts) ? opts : [],
-        correct_option: Number(q.correct_option),
+        options: d.options,
+        correct_option: d.correct_option,
         difficulty_tier: q.difficulty_tier || 'medium',
-        image_url: img,
+        image_url: d.image_url,
+        question_type: d.question_type,
+        correct_options: d.correct_options,
+        accepted_answers: d.accepted_answers,
+        tags: d.tags,
+        ...(q.time_limit_seconds !== undefined ? { time_limit_seconds: q.time_limit_seconds } : {}),
         created_at: q.created_at,
       };
     });
@@ -703,16 +686,15 @@ export const quizService = {
       if (title !== undefined) existing.title = title.trim();
       if (description !== undefined) existing.description = description.trim();
       if (questions !== undefined) {
-        existing.questions = questions.map((q, idx) => ({
-          id: q.id || `q_item_${idx}_${Date.now()}`,
-          quiz_id: quizId,
-          question_text: q.question_text.trim(),
-          options: q.options,
-          correct_option: q.correct_option,
-          difficulty_tier: q.difficulty_tier || 'medium',
-          image_url: q.image_url || null,
-          created_at: q.created_at || new Date().toISOString(),
-        }));
+        existing.questions = questions.map((q, idx) => {
+          const v = this.validateQuestionPayload(q, idx);
+          return {
+            ...v,
+            id: q.id || `q_item_${idx}_${Date.now()}`,
+            quiz_id: quizId,
+            created_at: q.created_at || new Date().toISOString(),
+          };
+        });
       }
       inMemoryQuizzes.set(quizId, existing);
       saveQuizzesToDisk();
@@ -760,7 +742,7 @@ export const quizService = {
       const questionsPayload = validatedQuestions.map((q) => ({
         quiz_id: quizId,
         question_text: q.question_text,
-        options: q.image_url ? { choices: q.options, image_url: q.image_url } : q.options,
+        options: encodeOptionsEnvelope(q),
         correct_option: q.correct_option,
         difficulty_tier: q.difficulty_tier,
       }));

@@ -10,6 +10,8 @@ import { supabase, supabaseConfigured } from '../lib/supabaseClient.js';
 import {
   Alert, Avatar, Button, Skeleton, Modal, AnswerOption, TimerRing, ProgressBar, EmptyState,
 } from './common/UIComponents.jsx';
+import AnswerInput from './arena/AnswerInput.jsx';
+import { QUESTION_TYPE_LABELS } from '../shared/questionTypes.js';
 import '../styles/globals.css';
 import '../styles/pages/arena.css';
 
@@ -180,6 +182,8 @@ export function Arena({ roomPin, onStatusChange }) {
       isCorrect: !!data.isCorrect,
       pointsAwarded: data.pointsAwarded || 0,
       correctOption: Number.isInteger(data.correctOption) ? data.correctOption : null,
+      correctOptions: Array.isArray(data.correctOptions) ? data.correctOptions : null,
+      correctAnswerText: data.correctAnswerText || null,
       timedOut,
     });
     if (typeof data.newTotalScore === 'number') setScore(data.newTotalScore);
@@ -427,19 +431,20 @@ export function Arena({ roomPin, onStatusChange }) {
   });
 
   /* ---------- actions ---------- */
-  const submitAnswer = useCallback((optionIndex) => {
+  const submitAnswer = useCallback((answer) => {
     if (answeredRef.current || isHostRef.current || !playerTokenRef.current) return;
     const elapsed = Date.now() - startedAtRef.current;
     if (elapsed >= QUESTION_SECONDS * 1000) return;
     answeredRef.current = true;
     setHasAnswered(true);
-    setSelectedOption(optionIndex);
+    setSelectedOption(answer);
     setSubmitError('');
     postJson('/api/game/submit', {
       roomPin,
       playerToken: playerTokenRef.current,
       questionIndex: questionIndexRef.current,
-      selectedOption: optionIndex,
+      answer,
+      ...(Number.isInteger(answer) ? { selectedOption: answer } : {}),
       responseTimeMs: Math.max(0, Math.min(QUESTION_SECONDS * 1000, elapsed)),
     }).then((res) => res.json()).then((data) => {
       if (data?.success) applyAnswerResult(data);
@@ -486,7 +491,9 @@ export function Arena({ roomPin, onStatusChange }) {
   /* ---------- keyboard: 1-4 / A-D choose an answer ---------- */
   const status = gameState.status;
   const currentQuestion = gameState.questions?.[gameState.currentQuestionIndex];
-  const optionCount = currentQuestion?.options?.length || 0;
+  const qType = currentQuestion?.question_type || 'mcq';
+  // Keyboard shortcuts 1-4 / A-D only make sense for single-choice types.
+  const optionCount = qType === 'mcq' || qType === 'true_false' ? (currentQuestion?.options?.length || 0) : 0;
   const totalQuestions = gameState.questions?.length || 0;
   const isLastQuestion = totalQuestions > 0 && gameState.currentQuestionIndex >= totalQuestions - 1;
   const canAnswer = status === 'active' && !isHost && !hasAnswered && timeLeft > 0 && !isObscured && !exitOpen;
@@ -715,9 +722,6 @@ export function Arena({ roomPin, onStatusChange }) {
   const total = gameState.questions?.length || 0;
   const qn = gameState.currentQuestionIndex + 1;
   const revealed = !!answerFeedback;
-  const correctIdx = answerFeedback
-    ? (answerFeedback.correctOption !== null ? answerFeedback.correctOption : (answerFeedback.isCorrect ? selectedOption : null))
-    : null;
   const timeUp = timeLeft === 0;
   const showSheet = !isHost && revealed;
   const rankDelta = rankStart !== null && myRank !== null ? rankStart - myRank : null;
@@ -728,7 +732,8 @@ export function Arena({ roomPin, onStatusChange }) {
   else if (hasAnswered && !revealed) { hint = 'Answer locked. Waiting for the result.'; hintLocked = true; }
   else if (hasAnswered) { hint = 'Answer locked.'; hintLocked = true; }
   else if (timeUp) hint = "Time's up.";
-  else hint = 'Tap an answer, or press 1-4 or A-D.';
+  else if (qType === 'mcq' || qType === 'true_false') hint = 'Tap an answer, or press 1-4 or A-D.';
+  else hint = QUESTION_TYPE_LABELS[qType] || 'Answer the question.';
 
   return frame(
     <>
@@ -756,34 +761,20 @@ export function Arena({ roomPin, onStatusChange }) {
 
           <div className="arena-question">
             {currentQuestion?.difficulty_tier && <div className="arena-tier">{currentQuestion.difficulty_tier}</div>}
+            {isHost && currentQuestion && <div className="arena-type">{QUESTION_TYPE_LABELS[qType] || qType}</div>}
             <h2>{currentQuestion?.question_text || 'Loading question'}</h2>
             {currentQuestion?.image_url && <img src={currentQuestion.image_url} alt="Question illustration" />}
           </div>
 
-          <div className="opts arena-options" role="group" aria-label="Answer options">
-            {currentQuestion?.options?.map((option, idx) => {
-              const isSelected = selectedOption === idx;
-              const isCorrect = revealed && correctIdx === idx;
-              const isWrong = revealed && isSelected && !answerFeedback.isCorrect;
-              const dimmed = revealed ? !isCorrect && !isWrong : (hasAnswered && !isSelected) || (timeUp && !isHost);
-              return (
-                <AnswerOption
-                  key={idx}
-                  letter={LETTERS[idx] || 'A'}
-                  data-option-index={idx}
-                  className="arena-option-btn"
-                  selected={isSelected && !revealed}
-                  correct={isCorrect}
-                  wrong={isWrong}
-                  dimmed={dimmed}
-                  disabled={hasAnswered || isHost || timeUp}
-                  onClick={() => submitAnswer(idx)}
-                >
-                  {option}
-                </AnswerOption>
-              );
-            })}
-          </div>
+          <AnswerInput
+            question={currentQuestion}
+            resetKey={gameState.currentQuestionIndex}
+            disabled={isHost || timeUp}
+            answered={hasAnswered}
+            feedback={answerFeedback}
+            submitted={selectedOption}
+            onSubmit={submitAnswer}
+          />
 
           <div className={`arena-hint${hintLocked ? ' is-locked' : ''}`} role="status" aria-live="polite">{hint}</div>
           {submitError && <Alert variant="error" className="arena-alert">{submitError}</Alert>}

@@ -6,6 +6,7 @@ import { redis } from '../config/redis.js';
 import { signAuthToken, hashPassword, verifyPassword, verifyAuthToken } from '../utils/cryptoUtils.js';
 import { passwordResetService } from '../services/passwordResetService.js';
 import { emailService } from '../services/emailService.js';
+import { stripAnswerKey } from '../shared/questionTypes.js';
 
 /**
  * Extracts and verifies the caller's session token from either the
@@ -467,7 +468,7 @@ export const quizController = {
         ? quiz
         : {
             ...quiz,
-            questions: (quiz.questions || []).map(({ correct_option, ...rest }) => rest),
+            questions: (quiz.questions || []).map((q) => stripAnswerKey(q)),
           };
 
       return reply.send({

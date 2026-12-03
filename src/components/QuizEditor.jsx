@@ -6,6 +6,7 @@ import {
 import {
   Modal, Button, Card, Field, TextInput, TextArea, Select, Alert, Skeleton, Spinner, useToast,
 } from './common/UIComponents.jsx';
+import QuestionTypeFields, { validateTypeFields, serializeTypeFields } from './editor/QuestionTypeFields.jsx';
 import '../styles/globals.css';
 import '../styles/pages/editor.css';
 
@@ -48,17 +49,25 @@ const blankQuestion = () => ({
   correct_option: 0,
   difficulty_tier: 'medium',
   image_url: null,
+  question_type: 'mcq',
+  correct_options: null,
+  accepted_answers: null,
 });
 
 const normalizeQuestion = (q) => {
+  const type = q.question_type || 'mcq';
   const opts = Array.isArray(q.options) ? q.options.map((o) => String(o ?? '')) : [];
-  while (opts.length < 4) opts.push('');
+  if (type === 'type_answer') opts.length = 0;
+  while (type !== 'type_answer' && type !== 'true_false' && opts.length < 4) opts.push('');
   return {
+    question_type: type,
+    correct_options: Array.isArray(q.correct_options) ? q.correct_options : null,
+    accepted_answers: type === 'type_answer' ? (q.accepted_answers?.length ? q.accepted_answers : opts) : null,
     uid: uid(),
     id: q.id,
     question_text: q.question_text || '',
-    options: opts.slice(0, 4),
-    correct_option: Number.isInteger(q.correct_option) && q.correct_option >= 0 && q.correct_option < 4 ? q.correct_option : 0,
+    options: opts.slice(0, type === 'mcq' ? 4 : 8),
+    correct_option: Number.isInteger(q.correct_option) && q.correct_option >= 0 && q.correct_option < (type === 'true_false' ? 2 : 4) ? q.correct_option : 0,
     difficulty_tier: q.difficulty_tier || 'medium',
     image_url: q.image_url || null,
   };
@@ -67,8 +76,8 @@ const normalizeQuestion = (q) => {
 const snapshot = (title, description, questions) => JSON.stringify({
   title,
   description,
-  questions: questions.map(({ question_text, options, correct_option, difficulty_tier, image_url }) => (
-    { question_text, options, correct_option, difficulty_tier, image_url }
+  questions: questions.map(({ question_text, options, correct_option, difficulty_tier, image_url, question_type, correct_options, accepted_answers }) => (
+    { question_text, options, correct_option, difficulty_tier, image_url, question_type, correct_options, accepted_answers }
   )),
 });
 
@@ -86,7 +95,13 @@ function validate(title, questions) {
       e.text = 'Enter the question text.';
       out.list.push({ qi: i, text: `Question ${i + 1} needs question text.` });
     }
-    if (filledCount(q) < 2) {
+    if ((q.question_type || 'mcq') !== 'mcq') {
+      const te = validateTypeFields(q);
+      if (te) {
+        e.options = te;
+        out.list.push({ qi: i, text: `Question ${i + 1}: ${te}` });
+      }
+    } else if (filledCount(q) < 2) {
       e.options = 'Fill in at least two answer options.';
       out.list.push({ qi: i, text: `Question ${i + 1} needs at least two answer options.` });
     } else if (!q.options[q.correct_option]?.trim()) {
@@ -300,6 +315,7 @@ export function QuizEditor({ quizId, isOpen, onClose, onQuizSaved, currentUser }
             correct_option: kept.findIndex((o) => o.idx === x.correct_option),
             difficulty_tier: x.difficulty_tier || 'medium',
             image_url: x.image_url || null,
+            ...serializeTypeFields(x),
           };
         }),
       };
@@ -590,6 +606,8 @@ export function QuizEditor({ quizId, isOpen, onClose, onQuizSaved, currentUser }
                 error={qErr.text}
               />
 
+              <QuestionTypeFields q={q} qi={qi} onPatch={(patch) => patchQuestion(qi, patch)} error={qErr.options} />
+
               {/* Image */}
               <div className="qe-image">
                 {q.image_url ? (
@@ -631,6 +649,7 @@ export function QuizEditor({ quizId, isOpen, onClose, onQuizSaved, currentUser }
               </div>
 
               {/* Answer options */}
+              {(q.question_type || 'mcq') === 'mcq' && (
               <fieldset className="qe-opts">
                 <legend>Answer options</legend>
                 <div role="radiogroup" aria-label={`Correct answer for question ${qi + 1}`} className="qe-opts">
@@ -677,6 +696,7 @@ export function QuizEditor({ quizId, isOpen, onClose, onQuizSaved, currentUser }
                 )}
                 <p className="field-hint">Leave an option blank to use fewer than four. Exactly one option is the correct answer.</p>
               </fieldset>
+              )}
             </Card>
           </div>
 

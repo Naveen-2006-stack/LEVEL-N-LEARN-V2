@@ -1,0 +1,168 @@
+import React, { useEffect, useState } from 'react';
+import { ArrowUp, ArrowDown } from 'lucide-react';
+import { AnswerOption, Button } from '../common/UIComponents.jsx';
+import '../../styles/pages/question-types.css';
+
+const LETTERS = ['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H'];
+// The shared option palette only defines four colours; wrap for longer lists.
+const letterFor = (i) => LETTERS[i % 4];
+
+/**
+ * Renders the answer control for one question of any type.
+ * Props:
+ *   question   - served question (no answer key): { question_type, options, display_order }
+ *   disabled   - input locked (host, answered, time up)
+ *   answered   - the player has submitted
+ *   feedback   - result after answering: { isCorrect, correctOption, correctOptions, correctAnswerText }
+ *   submitted  - what this player submitted (number | number[] | string | null)
+ *   onSubmit   - (answer) => void
+ *   resetKey   - changes per question so local drafts reset
+ */
+export default function AnswerInput({ question, disabled, answered, feedback, submitted, onSubmit, resetKey }) {
+  const type = question?.question_type || 'mcq';
+  const options = question?.options || [];
+  const revealed = !!feedback;
+
+  const [picked, setPicked] = useState([]);
+  const [text, setText] = useState('');
+  const [order, setOrder] = useState([]);
+
+  useEffect(() => {
+    setPicked([]);
+    setText('');
+    setOrder(Array.isArray(question?.display_order) ? [...question.display_order] : options.map((_, i) => i));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [resetKey, question?.id, options.length]);
+
+  if (!question) return null;
+
+  if (type === 'mcq' || type === 'true_false') {
+    const correctIdx = feedback
+      ? (feedback.correctOption ?? (feedback.isCorrect ? submitted : null))
+      : null;
+    return (
+      <div className="opts arena-options" role="group" aria-label="Answer options">
+        {options.map((option, idx) => {
+          const isSelected = submitted === idx;
+          const isCorrect = revealed && correctIdx === idx;
+          const isWrong = revealed && isSelected && !feedback.isCorrect;
+          const dimmed = revealed ? !isCorrect && !isWrong : (answered && !isSelected) || disabled;
+          return (
+            <AnswerOption
+              key={idx}
+              letter={letterFor(idx)}
+              data-option-index={idx}
+              className="arena-option-btn"
+              selected={isSelected && !revealed}
+              correct={isCorrect}
+              wrong={isWrong}
+              dimmed={dimmed}
+              disabled={disabled || answered}
+              onClick={() => onSubmit(idx)}
+            >
+              {option}
+            </AnswerOption>
+          );
+        })}
+      </div>
+    );
+  }
+
+  const locked = disabled || answered;
+
+  if (type === 'multi_select') {
+    const shown = answered && Array.isArray(submitted) ? submitted : picked;
+    const correctSet = revealed && Array.isArray(feedback.correctOptions) ? feedback.correctOptions : null;
+    const toggle = (i) => setPicked((p) => (p.includes(i) ? p.filter((x) => x !== i) : [...p, i]));
+    return (
+      <div className="ai-wrap">
+        <div className="opts arena-options" role="group" aria-label="Select all answers that apply">
+          {options.map((option, idx) => {
+            const isSel = shown.includes(idx);
+            const isCorrect = correctSet ? correctSet.includes(idx) : false;
+            const isWrong = !!correctSet && isSel && !isCorrect;
+            return (
+              <AnswerOption
+                key={idx}
+                letter={letterFor(idx)}
+                data-option-index={idx}
+                className="arena-option-btn"
+                selected={isSel && !revealed}
+                correct={isCorrect}
+                wrong={isWrong}
+                dimmed={revealed ? !isCorrect && !isWrong : locked && !isSel}
+                disabled={locked}
+                onClick={() => toggle(idx)}
+              >
+                {option}
+              </AnswerOption>
+            );
+          })}
+        </div>
+        {!locked && (
+          <Button onClick={() => onSubmit([...picked].sort((a, b) => a - b))} disabled={picked.length === 0}>Submit answer</Button>
+        )}
+        {revealed && feedback.correctAnswerText && <p className="ai-reveal">Correct answer: {feedback.correctAnswerText}</p>}
+      </div>
+    );
+  }
+
+  if (type === 'type_answer') {
+    return (
+      <form className="ai-wrap" onSubmit={(e) => { e.preventDefault(); if (!locked && text.trim()) onSubmit(text.trim()); }}>
+        <label className="sr-only" htmlFor="arena-type-answer" style={{ position: 'absolute', width: 1, height: 1, overflow: 'hidden', clip: 'rect(0 0 0 0)' }}>Your answer</label>
+        <input
+          id="arena-type-answer"
+          className="ai-text"
+          type="text"
+          autoComplete="off"
+          autoCapitalize="off"
+          maxLength={200}
+          placeholder="Type your answer"
+          value={answered && typeof submitted === 'string' ? submitted : text}
+          onChange={(e) => setText(e.target.value)}
+          disabled={locked}
+        />
+        {!locked && <Button type="submit" disabled={!text.trim()}>Submit answer</Button>}
+        {revealed && !feedback.isCorrect && feedback.correctAnswerText && <p className="ai-reveal">Correct answer: {feedback.correctAnswerText}</p>}
+      </form>
+    );
+  }
+
+  if (type === 'ordering') {
+    const shownOrder = answered && Array.isArray(submitted) ? submitted : order;
+    const move = (pos, dir) => setOrder((o) => {
+      const j = pos + dir;
+      if (j < 0 || j >= o.length) return o;
+      const next = [...o];
+      [next[pos], next[j]] = [next[j], next[pos]];
+      return next;
+    });
+    return (
+      <div className="ai-wrap">
+        <ol className="ai-list" aria-label="Arrange in the correct order">
+          {shownOrder.map((optIdx, pos) => (
+            <li className="ai-item" key={optIdx}>
+              <AnswerOption letter={letterFor(pos)} className="arena-option-btn" disabled tabIndex={-1} dimmed={locked && !revealed}
+                aria-label={`Position ${pos + 1}: ${options[optIdx]}`}>
+                {options[optIdx]}
+              </AnswerOption>
+              {!locked && (
+                <div className="ai-move">
+                  <Button variant="secondary" size="sm" className="btn-icon" aria-label={`Move ${options[optIdx]} up`} disabled={pos === 0}
+                    onClick={() => move(pos, -1)} icon={<ArrowUp size={18} aria-hidden="true" />} />
+                  <Button variant="secondary" size="sm" className="btn-icon" aria-label={`Move ${options[optIdx]} down`} disabled={pos === shownOrder.length - 1}
+                    onClick={() => move(pos, 1)} icon={<ArrowDown size={18} aria-hidden="true" />} />
+                </div>
+              )}
+            </li>
+          ))}
+        </ol>
+        {!locked && <Button onClick={() => onSubmit([...order])}>Submit order</Button>}
+        {revealed && feedback.correctAnswerText && <p className="ai-reveal">Correct order: {feedback.correctAnswerText}</p>}
+      </div>
+    );
+  }
+
+  return null;
+}

@@ -3,6 +3,7 @@ import { redis } from '../config/redis.js';
 import { supabase } from '../config/supabase.js';
 import { quizService } from './quizService.js';
 import { signAuthToken, verifyAuthToken } from '../utils/cryptoUtils.js';
+import { decodeQuestionRow, stripAnswerKey, isAnswerCorrect, isAnswerShapeValid, describeCorrectAnswer } from '../shared/questionTypes.js';
 
 // Resilient in-memory session registry for zero-downtime offline/test execution
 export const inMemorySessions = new Map();
@@ -319,13 +320,21 @@ export const gameEngineService = {
     try {
       const qStr = await redis.get(`room:${roomPin}:questions`);
       if (qStr) {
-        questions = JSON.parse(qStr).map(q => ({
-          id: q.id,
-          question_text: q.question_text,
-          options: q.options,
-          difficulty_tier: q.difficulty_tier,
-          image_url: q.image_url || null,
-        }));
+        // stripAnswerKey removes correct_option / correct_options / accepted_answers.
+        questions = JSON.parse(qStr).map(q => {
+          const d = stripAnswerKey(decodeQuestionRow(q));
+          const out = {
+            id: d.id,
+            question_text: d.question_text,
+            options: d.options,
+            difficulty_tier: d.difficulty_tier,
+            image_url: d.image_url || null,
+            question_type: d.question_type,
+          };
+          if (d.display_order) out.display_order = d.display_order;
+          if (d.time_limit_seconds !== undefined) out.time_limit_seconds = d.time_limit_seconds;
+          return out;
+        });
       }
     } catch (e) {}
 
@@ -463,7 +472,23 @@ export const gameEngineService = {
     } catch { return null; }
   },
 
-  async processAnswerSubmission(roomPin, { playerToken, questionIndex, selectedOption, responseTimeMs }) {
+  /** Full reveal payload for a question (call only after the player has answered). */
+  async _getReveal(roomPin, qIndex) {
+    try {
+      const qStr = await redis.get(`room:${roomPin}:questions`);
+      const raw = qStr ? JSON.parse(qStr)[qIndex] : null;
+      if (!raw) return { correctOption: null, correctOptions: null, correctAnswerText: null };
+      const q = decodeQuestionRow(raw);
+      const isIndexType = q.question_type !== 'type_answer';
+      return {
+        correctOption: Number(q.correct_option),
+        correctOptions: isIndexType && Array.isArray(q.correct_options) ? q.correct_options : null,
+        correctAnswerText: describeCorrectAnswer(q),
+      };
+    } catch { return { correctOption: null, correctOptions: null, correctAnswerText: null }; }
+  },
+
+  async processAnswerSubmission(roomPin, { playerToken, questionIndex, selectedOption, answer, responseTimeMs }) {
     // 0. Identity comes ONLY from the signed player join token -- never from
     // a client-supplied playerId. This is what makes impersonation via a
     // known/guessed playerId (e.g. from the shared leaderboard) impossible:
@@ -531,22 +556,29 @@ export const gameEngineService = {
         ignored: true,
         duplicate: true,
         correctOption: await this._getCorrectOption(roomPin, qIndex),
+        ...(await this._getReveal(roomPin, qIndex)),
       };
     }
 
     // 2. Server-side validation of correct answer
     let isCorrect = false;
     let actualCorrectOption = null;
+    let revealCorrectOptions = null;
+    let correctAnswerText = null;
     try {
       const qStr = await redis.get(`room:${roomPin}:questions`);
       if (qStr) {
         const questions = JSON.parse(qStr);
-        const q = questions[parseInt(questionIndex, 10)];
-        if (q) {
+        const raw = questions[parseInt(questionIndex, 10)];
+        if (raw) {
+          const q = decodeQuestionRow(raw);
           actualCorrectOption = Number(q.correct_option);
-          // selectedOption -1 / null / undefined means "no answer" (timeout): always wrong.
-          const hasAnswer = selectedOption !== null && selectedOption !== undefined && Number(selectedOption) >= 0;
-          isCorrect = hasAnswer && Number(selectedOption) === actualCorrectOption;
+          revealCorrectOptions = q.question_type !== 'type_answer' && Array.isArray(q.correct_options) ? q.correct_options : null;
+          correctAnswerText = describeCorrectAnswer(q);
+          // `answer` (any shape) wins; legacy clients send selectedOption. -1 / null means "no answer" (timeout).
+          const submitted = answer !== undefined ? answer : selectedOption;
+          const hasAnswer = submitted !== null && submitted !== undefined && submitted !== -1 && submitted !== '';
+          isCorrect = hasAnswer && isAnswerShapeValid(q, submitted) && isAnswerCorrect(q, submitted);
         }
       }
     } catch (e) {
@@ -612,6 +644,8 @@ export const gameEngineService = {
       isCorrect,
       selectedOption,
       correctOption: actualCorrectOption,
+      correctOptions: revealCorrectOptions,
+      correctAnswerText,
       pointsAwarded,
       newTotalScore: currentScore,
       currentStreak,

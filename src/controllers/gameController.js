@@ -158,7 +158,7 @@ export const gameController = {
 
   submitAnswer: async (request, reply) => {
     try {
-      const { roomPin, playerToken, questionIndex, selectedOption, responseTimeMs } = request.body || {};
+      const { roomPin, playerToken, questionIndex, selectedOption, answer, responseTimeMs } = request.body || {};
 
       if (!roomPin || typeof roomPin !== 'string' || !roomPin.trim()) {
         return reply.code(400).send({ error: 'Room PIN is required and cannot be empty' });
@@ -173,6 +173,7 @@ export const gameController = {
         playerToken,
         questionIndex,
         selectedOption,
+        answer,
         responseTimeMs,
       });
 
@@ -197,6 +198,8 @@ export const gameController = {
         isCorrect: result.isCorrect,
         // Revealed only in the submitter's own response, after their answer is recorded.
         correctOption: result.correctOption ?? null,
+        correctOptions: result.correctOptions ?? null,
+        correctAnswerText: result.correctAnswerText ?? null,
         pointsAwarded: result.pointsAwarded,
         newTotalScore: result.newTotalScore,
         currentStreak: result.currentStreak,

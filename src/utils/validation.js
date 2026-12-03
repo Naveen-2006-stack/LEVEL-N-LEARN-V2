@@ -16,7 +16,7 @@ const question = z
   .object({
     id: optStr(100),
     question_text: str(1000),
-    options: z.array(str(500)).max(10),
+    options: z.array(str(500)).max(10).optional(), // optional: type_answer questions carry accepted_answers instead
     correct_option: z.union([z.number().int().min(0).max(9), z.string().max(3)]).optional(),
     difficulty_tier: optStr(20),
     image_url: optStr(2048),
