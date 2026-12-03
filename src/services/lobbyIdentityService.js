@@ -80,7 +80,7 @@ export const lobbyIdentityService = {
       const count = await this.getTeamCount(pin);
       if (count) team = await this._smallestTeam(pin, count);
     }
-    const profile = { nickname: nick, avatar: av, team, identity: identity || existing.identity || '' };
+    const profile = { nickname: nick, avatar: av, team, identity: identity || existing.identity || '', joinedAt: existing.joinedAt || Date.now() };
     await redis.hset(profilesKey(pin), playerId, JSON.stringify(profile));
     await redis.expire(profilesKey(pin), TTL);
     return profile;
@@ -103,7 +103,9 @@ export const lobbyIdentityService = {
     await redis.expire(settingsKey(pin), TTL);
     const profiles = await this.getProfiles(pin);
     let i = 0;
-    for (const [pid, p] of Object.entries(profiles)) {
+    // Join order (Redis hash iteration order is not guaranteed).
+    const ordered = Object.entries(profiles).sort(([, a], [, b]) => (a.joinedAt || 0) - (b.joinedAt || 0));
+    for (const [pid, p] of ordered) {
       p.team = n ? TEAMS[i++ % n].id : null;
       await redis.hset(profilesKey(pin), pid, JSON.stringify(p));
     }
