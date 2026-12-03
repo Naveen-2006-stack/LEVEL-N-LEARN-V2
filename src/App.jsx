@@ -6,6 +6,8 @@ import SuperAdminConsole from './components/SuperAdminConsole.jsx';
 import Arena from './components/Arena.jsx';
 import ResetPasswordPage from './components/ResetPasswordPage.jsx';
 import AppShell from './components/common/AppShell.jsx';
+import ProgressPage from './components/progress/ProgressPage.jsx';
+import CourseLeaderboard from './components/progress/CourseLeaderboard.jsx';
 import authService from './services/authService.js';
 import './styles/globals.css';
 
@@ -79,6 +81,11 @@ export function App() {
             </RequireAuth>
           }
         />
+
+        {/* Student progress: XP, streaks, badges, course leaderboard */}
+        <Route path="/progress" element={<RequireAuth><ProgressPage /></RequireAuth>} />
+        <Route path="/progress/course" element={<RequireAuth><CourseLeaderboard /></RequireAuth>} />
+        <Route path="/progress/course/:course" element={<RequireAuth><CourseLeaderboard /></RequireAuth>} />
 
         {/* Protected Arena Route */}
         <Route
