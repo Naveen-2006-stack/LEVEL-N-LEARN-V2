@@ -5,6 +5,7 @@ import path from 'path';
 import { fileURLToPath } from 'url';
 import { hashPassword } from '../utils/cryptoUtils.js';
 import { createFallbackStore } from './fallbackStore.js';
+import { sanitizeImageUrl } from './imageUploadService.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -445,9 +446,12 @@ export const quizService = {
       ? q.difficulty_tier.toLowerCase()
       : 'medium';
 
-    const imageUrl = (q.image_url && typeof q.image_url === 'string' && q.image_url.trim().length > 0)
-      ? q.image_url.trim()
-      : null;
+    let imageUrl = null;
+    try {
+      imageUrl = sanitizeImageUrl(q.image_url);
+    } catch (e) {
+      throw new Error(`Question ${idx + 1}: ${e.message}`);
+    }
 
     return {
       question_text: q.question_text.trim(),

@@ -6,6 +6,7 @@ import {
 import {
   Modal, Button, Card, Field, TextInput, TextArea, Select, Alert, Skeleton, Spinner, useToast,
 } from './common/UIComponents.jsx';
+import { prepareImage, uploadQuestionImage } from '../lib/imageUpload.js';
 import '../styles/globals.css';
 import '../styles/pages/editor.css';
 
@@ -102,7 +103,11 @@ function validate(title, questions) {
       e.correct = 'Mark one filled-in option as the correct answer.';
       out.list.push({ qi: i, text: `Question ${i + 1} needs one correct answer that has text.` });
     }
-    if (e.text || e.options || e.correct) out.questions[i] = e;
+    if (q.image_url && !/^https?:\/\//i.test(q.image_url)) {
+      e.image = 'This image was saved in an old format. Remove it and upload it again.';
+      out.list.push({ qi: i, text: `Question ${i + 1} has an old-format image. Remove it and upload it again.` });
+    }
+    if (e.text || e.options || e.correct || e.image) out.questions[i] = e;
   });
   return out;
 }
@@ -128,6 +133,8 @@ export function QuizEditor({ quizId, isOpen, onClose, onQuizSaved, currentUser }
   const [urlOpen, setUrlOpen] = useState(false);
   const [tempImageUrl, setTempImageUrl] = useState('');
   const [imageError, setImageError] = useState('');
+  const [uploadingUid, setUploadingUid] = useState(null);
+  const fileInputRef = useRef(null);
   const radioRefs = useRef([]);
   const summaryRef = useRef(null);
   const loadSeq = useRef(0);
@@ -283,10 +290,29 @@ export function QuizEditor({ quizId, isOpen, onClose, onQuizSaved, currentUser }
     setUrlOpen(false);
   };
 
+  const handleImageFile = async (file, targetUid) => {
+    if (!file) return;
+    setImageError('');
+    setUrlOpen(false);
+    setUploadingUid(targetUid);
+    try {
+      const blob = await prepareImage(file);
+      const url = await uploadQuestionImage(blob, token);
+      setQuestions((prev) => prev.map((x) => (x.uid === targetUid ? { ...x, image_url: url } : x)));
+      toast?.success?.('Image uploaded');
+    } catch (err) {
+      setImageError(err?.message || 'Upload failed. Try again.');
+    } finally {
+      setUploadingUid(null);
+      if (fileInputRef.current) fileInputRef.current.value = '';
+    }
+  };
+  const pickImage = () => fileInputRef.current?.click();
+
   /* ---------- Save ---------- */
   const handleSave = async (e) => {
     e?.preventDefault();
-    if (isSaving) return;
+    if (isSaving || uploadingUid !== null) return;
     setSaveError('');
     if (errors.list.length) {
       setShowErrors(true);
@@ -398,7 +424,7 @@ export function QuizEditor({ quizId, isOpen, onClose, onQuizSaved, currentUser }
         variant="primary"
         icon={<Save size={18} aria-hidden="true" />}
         loading={isSaving}
-        disabled={isLoading || !!loadError}
+        disabled={isLoading || !!loadError || uploadingUid !== null}
         onClick={handleSave}
       >
         {isSaving ? 'Saving' : 'Save quiz'}
@@ -585,7 +611,7 @@ export function QuizEditor({ quizId, isOpen, onClose, onQuizSaved, currentUser }
                   <Button variant="secondary" size="sm" className="btn-icon" aria-label="Move question down" title="Move down"
                     disabled={qi === questions.length - 1} onClick={() => moveQuestion(qi, 1)} icon={<ArrowDown size={18} aria-hidden="true" />} />
                   <Button variant="danger" size="sm" className="btn-icon" aria-label="Delete question" title="Delete question"
-                    disabled={questions.length <= 1} onClick={() => deleteQuestion(qi)} icon={<Trash2 size={18} aria-hidden="true" />} />
+                    disabled={questions.length <= 1 || uploadingUid === q.uid} onClick={() => deleteQuestion(qi)} icon={<Trash2 size={18} aria-hidden="true" />} />
                 </div>
               </div>
 
@@ -601,14 +627,38 @@ export function QuizEditor({ quizId, isOpen, onClose, onQuizSaved, currentUser }
               />
 
               {/* Image */}
-              <div className="qe-image">
+              <div
+                className="qe-image"
+                aria-busy={uploadingUid === q.uid}
+                onDragOver={(e) => { if (e.dataTransfer?.types?.includes('Files')) e.preventDefault(); }}
+                onDrop={(e) => {
+                  const file = e.dataTransfer?.files?.[0];
+                  if (!file) return;
+                  e.preventDefault();
+                  if (uploadingUid === null) handleImageFile(file, q.uid);
+                }}
+              >
+                <input
+                  ref={fileInputRef}
+                  type="file"
+                  accept="image/png,image/jpeg,image/webp,image/gif"
+                  hidden
+                  aria-hidden="true"
+                  tabIndex={-1}
+                  onChange={(e) => handleImageFile(e.target.files?.[0], q.uid)}
+                />
                 {q.image_url ? (
                   <>
                     <div className="qe-image-row">
                       <span style={{ display: 'flex', alignItems: 'center', gap: 8, fontWeight: 700 }}>
                         <ImageIcon size={18} aria-hidden="true" /> Attached Image
                       </span>
-                      <Button variant="ghost" size="sm" onClick={() => patchQuestion(qi, { image_url: null })}>Remove image</Button>
+                      <div className="qe-actions">
+                        <Button variant="secondary" size="sm" onClick={pickImage} disabled={uploadingUid !== null}>
+                          {uploadingUid === q.uid ? 'Uploading…' : 'Replace'}
+                        </Button>
+                        <Button variant="ghost" size="sm" onClick={() => { patchQuestion(qi, { image_url: null }); setImageError(''); }} disabled={uploadingUid !== null}>Remove image</Button>
+                      </div>
                     </div>
                     <img src={q.image_url} alt={`Attached to question ${qi + 1}`} />
                   </>
@@ -630,14 +680,19 @@ export function QuizEditor({ quizId, isOpen, onClose, onQuizSaved, currentUser }
                 ) : (
                   <div className="qe-image-row">
                     <span className="small" style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                      <ImageIcon size={18} aria-hidden="true" /> No image attached. Paste a link to an image hosted online.
+                      <ImageIcon size={18} aria-hidden="true" style={{ flexShrink: 0 }} />
+                      {uploadingUid === q.uid ? 'Uploading image…' : 'No image attached. Upload one (PNG, JPEG, WebP or GIF) or paste a link.'}
                     </span>
                     <div className="qe-actions">
-                      <Button variant="secondary" size="sm" onClick={() => { setUrlOpen(true); setTempImageUrl(''); setImageError(''); }}>Paste URL</Button>
+                      <Button variant="primary" size="sm" onClick={pickImage} disabled={uploadingUid !== null}>
+                        {uploadingUid === q.uid ? 'Uploading…' : 'Upload image'}
+                      </Button>
+                      <Button variant="secondary" size="sm" disabled={uploadingUid !== null} onClick={() => { setUrlOpen(true); setTempImageUrl(''); setImageError(''); }}>Paste URL</Button>
                     </div>
                   </div>
                 )}
                 {imageError && <p className="field-error" role="alert">{imageError}</p>}
+                {showErrors && qErr.image && !imageError && <p className="field-error" role="alert">{qErr.image}</p>}
               </div>
 
               {/* Answer options */}

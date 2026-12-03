@@ -42,6 +42,16 @@ export const rateLimits = {
     },
   },
 
+  // Question image uploads: per signed-in user (falls back to IP).
+  upload: {
+    ...limit(envInt('RATE_LIMIT_UPLOAD_MAX', 30)),
+    keyGenerator(request) {
+      const header = request.headers?.authorization;
+      const decoded = header && header.startsWith('Bearer ') ? verifyAuthToken(header.slice(7)) : null;
+      return decoded?.userId ? `upload:${decoded.userId}` : `upload-ip:${request.ip}`;
+    },
+  },
+
   generate: {
     ...limit(envInt('RATE_LIMIT_AI_MAX', 6)),
     // Key AI generation by authenticated user so one account cannot burn quota
