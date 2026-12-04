@@ -1,0 +1,51 @@
+/* question-swap: player-written question lobby + sit-out screen */
+.swap-card { width: min(520px, 100%); display: grid; gap: 12px; text-align: left; background: var(--sheet); border: var(--bw) solid var(--line); border-radius: var(--r-card); padding: 16px; }
+.swap-card h2 { margin: 0; font-size: 20px; }
+.swap-muted { margin: 0; color: var(--muted); font-size: 15px; }
+.swap-row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+
+.swap-options { border: 0; padding: 0; margin: 0; min-width: 0; display: grid; gap: 8px; }
+.swap-options legend { font-weight: 700; padding: 0; margin-bottom: 2px; }
+.swap-tip { font-size: 14px; }
+.swap-opt { --o-bg: var(--opt-a-bg); --o-ink: var(--opt-a-ink); display: grid; grid-template-columns: 44px minmax(0, 1fr) auto; gap: 8px; align-items: center; }
+.swap-opt.opt-1 { --o-bg: var(--opt-b-bg); --o-ink: var(--opt-b-ink); }
+.swap-opt.opt-2 { --o-bg: var(--opt-c-bg); --o-ink: var(--opt-c-ink); }
+.swap-opt.opt-3 { --o-bg: var(--opt-d-bg); --o-ink: var(--opt-d-ink); }
+.swap-opt .input { width: 100%; border-left: 6px solid var(--o-bg); }
+.swap-opt.is-correct .input { border-color: var(--o-bg); }
+.swap-mark { width: 44px; height: 44px; border-radius: 50%; border: var(--bw-strong, 3px) solid var(--o-bg); background: transparent; color: var(--ink); font-family: var(--font-display); font-weight: var(--display-weight); font-size: 16px; display: grid; place-items: center; cursor: pointer; }
+.swap-mark[aria-pressed="true"] { background: var(--o-bg); color: var(--o-ink); }
+.swap-mark:focus-visible, .swap-remove:focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; }
+.swap-remove { width: 36px; height: 36px; border-radius: 50%; border: var(--bw-hair) solid var(--line); background: transparent; color: var(--muted); display: grid; place-items: center; cursor: pointer; }
+.swap-remove:hover { color: var(--ink); border-color: var(--muted); }
+
+.swap-saved-head { display: flex; align-items: center; gap: 10px; }
+.swap-done { width: 32px; height: 32px; border-radius: 50%; display: grid; place-items: center; background: var(--highlight); color: var(--highlight-ink); flex: none; }
+.swap-preview { display: grid; gap: 8px; }
+.swap-preview-q { margin: 0; color: var(--ink); font-weight: 700; font-size: 17px; overflow-wrap: anywhere; }
+.swap-preview ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+.swap-preview li { --o-bg: var(--opt-a-bg); display: flex; align-items: center; gap: 8px; padding: 6px 8px; border-radius: 10px; border-left: 6px solid var(--o-bg); background: var(--paper); overflow-wrap: anywhere; }
+.swap-preview li.opt-1 { --o-bg: var(--opt-b-bg); }
+.swap-preview li.opt-2 { --o-bg: var(--opt-c-bg); }
+.swap-preview li.opt-3 { --o-bg: var(--opt-d-bg); }
+.swap-preview li b { font-family: var(--font-display); flex: none; }
+.swap-preview li span { flex: 1; min-width: 0; }
+.swap-preview li em { font-style: normal; font-size: 12px; font-weight: 700; background: var(--highlight); color: var(--highlight-ink); padding: 2px 8px; border-radius: var(--r-pill); flex: none; }
+
+.swap-count { display: flex; align-items: baseline; gap: 8px; }
+.swap-count b { font-family: var(--font-display); font-weight: var(--display-weight); font-size: 44px; line-height: 1; font-variant-numeric: tabular-nums; }
+.swap-count span { color: var(--muted); font-weight: 700; }
+
+.arena-chip.has-written { border-color: var(--highlight); }
+.swap-tick { color: var(--highlight); display: inline-grid; place-items: center; }
+
+.swap-sitout { display: grid; justify-items: center; gap: 10px; text-align: center; padding: 32px 16px; margin: 8px 0 16px; border: var(--bw) dashed var(--line); border-radius: var(--r-card); }
+.swap-sitout h2 { margin: 0; font-size: clamp(24px, 4vw, 32px); }
+.swap-sitout p { margin: 0; color: var(--muted); max-width: 36ch; }
+.swap-seat { width: 84px; height: 84px; border-radius: 50%; background: var(--highlight); color: var(--highlight-ink); display: grid; place-items: center; }
+
+@media (max-width: 420px) {
+  .swap-card { padding: 12px; }
+  .swap-opt { grid-template-columns: 40px minmax(0, 1fr) auto; }
+  .swap-mark { width: 40px; height: 40px; }
+}

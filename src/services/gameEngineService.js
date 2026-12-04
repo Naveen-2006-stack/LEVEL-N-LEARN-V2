@@ -6,6 +6,7 @@ import { signAuthToken, verifyAuthToken, hmacSeed } from '../utils/cryptoUtils.j
 import { decodeQuestionRow, stripAnswerKey, orderingPermutation, mapShownToOriginal, isAnswerCorrect, isAnswerShapeValid, describeCorrectAnswer } from '../shared/questionTypes.js';
 import { reportService } from './reportService.js';
 import { lobbyIdentityService } from './lobbyIdentityService.js'; // lobby-identity
+import { swapService, SWAP_MODE } from './swapService.js'; // question-swap
 
 // Resilient in-memory session registry for zero-downtime offline/test execution
 export const inMemorySessions = new Map();
@@ -61,7 +62,10 @@ export const gameEngineService = {
   /**
    * Creates a new live game session in Redis (and initializes game_sessions in Supabase).
    */
-  async createSession({ quizId, hostId, roomPin }) {
+  async createSession({ quizId, hostId, roomPin, mode }) {
+    // question-swap: a blank room whose questions are written by the players.
+    const isSwap = mode === SWAP_MODE;
+    if (isSwap) quizId = undefined;
     // A host-chosen PIN must never overwrite (hijack) a live room, and a random PIN
     // must not collide with one: retry random PINs, reject taken custom PINs.
     let pin = roomPin;
@@ -94,6 +98,7 @@ export const gameEngineService = {
             room_pin: pin,
             status: 'active',
             start_time: new Date().toISOString(),
+            ...(isSwap ? { settings: { mode: SWAP_MODE } } : {}), // question-swap
           },
         ])
         .select()
@@ -128,6 +133,7 @@ export const gameEngineService = {
       status: 'lobby',
       current_question: '0',
       created_at: Date.now().toString(),
+      ...(isSwap ? { mode: SWAP_MODE } : {}), // question-swap
     });
 
     // If quizId provided, fetch and cache questions immediately
@@ -160,6 +166,7 @@ export const gameEngineService = {
       `room:${pin}:action_points`,
       `room:${pin}:account_players`,
       `room:${pin}:crowd_questions`,
+      ...swapService.keys(pin), // question-swap
     ];
     for (const key of sessionKeys) {
       await redis.expire(key, 86400);
@@ -169,6 +176,7 @@ export const gameEngineService = {
       sessionId: dbSessionId,
       roomPin: pin,
       hostId,
+      mode: isSwap ? SWAP_MODE : 'quiz',
     };
   },
 
@@ -355,6 +363,10 @@ export const gameEngineService = {
         // served already shuffled with a server-secret permutation.
         const salt = await this._permSalt(roomPin);
         questions = await Promise.all(JSON.parse(qStr).map(async (q, qi) => {
+          // question-swap: a player's own question is hidden from them (they sit it out).
+          if (!isHost && swapService.isAuthor(q, playerId)) {
+            return { id: q.id, own: true, question_text: '', options: [], question_type: 'mcq', time_limit_seconds: normalizeTimeLimit(q.time_limit_seconds) };
+          }
           const d = stripAnswerKey(decodeQuestionRow(q), { seed: await this._orderingSeed(roomPin, qi, salt) });
           return {
             id: d.id,
@@ -387,6 +399,9 @@ export const gameEngineService = {
         // (re)joins mid-round sees the real countdown, not a fresh one.
         remainingMs: await this._remainingMs(roomPin, meta),
         sound: meta.sound === '1',
+        mode: meta.mode || 'quiz', // question-swap
+        // question-swap: lobby progress (counts + who wrote, never content) and the caller's own draft
+        ...(swapService.isSwap(meta) ? { swap: await swapService.lobbyState(roomPin, isHost ? null : playerId) } : {}),
       }
     };
   },
@@ -456,18 +471,34 @@ export const gameEngineService = {
       throw new Error('Cannot start game with zero players in lobby');
     }
 
+    const isSwap = swapService.isSwap(meta); // question-swap
+    if (isSwap) await swapService.assertReady(roomPin);
+
     await redis.hset(metaKey, {
       status: 'active',
       current_question: '0',
       question_started_at: Date.now().toString(),
     });
 
+    // question-swap: lock the lobby (status is active now) then shuffle every question in.
+    if (isSwap) {
+      const compiled = await swapService.compile(roomPin);
+      if (compiled.length === 0) {
+        await redis.hset(metaKey, { status: 'lobby' });
+        const err = new Error('No questions were written');
+        err.statusCode = 409;
+        throw err;
+      }
+      // Restart the clock now that the questions are in place.
+      await redis.hset(metaKey, 'question_started_at', Date.now().toString());
+    }
+
     if (inMemorySessions.has(roomPin)) {
       inMemorySessions.set(roomPin, { ...inMemorySessions.get(roomPin), status: 'active', current_question: '0' });
     }
 
     const timeLimitSeconds = (await this._questionWindowMs(roomPin, 0)) / 1000;
-    return { status: 'active', currentQuestionIndex: 0, timeLimitSeconds };
+    return { status: 'active', currentQuestionIndex: 0, timeLimitSeconds, resync: isSwap };
   },
 
   /**
@@ -633,6 +664,16 @@ export const gameEngineService = {
     const serverElapsedMs = startedAt > 0 ? Math.max(0, Date.now() - startedAt) : null;
     if (serverElapsedMs !== null && serverElapsedMs > QUESTION_WINDOW_MS + LATENCY_GRACE_MS) {
       throw new Error('Answer rejected: time is up for this question');
+    }
+
+    // question-swap: the author of a question may not answer it.
+    if (meta.mode === SWAP_MODE) {
+      try {
+        const raw = JSON.parse((await redis.get(`room:${roomPin}:questions`)) || '[]')[qIndex];
+        if (swapService.isAuthor(raw, playerId)) throw new Error('Answer rejected: you wrote this question');
+      } catch (e) {
+        if (e.message?.startsWith('Answer rejected')) throw e;
+      }
     }
 
     // 1. Prevent duplicate submissions per question using an atomic Redis SET operation (E4: Idempotent)
@@ -929,6 +970,7 @@ export const gameEngineService = {
       `room:${roomPin}:response_times`, // Clean up response times
       `room:${roomPin}:last_answer_at`, // Clean up last answer timestamps
       `room:${roomPin}:account_players`,
+      ...swapService.keys(roomPin), // question-swap
     ];
     
     // Clean up all question-answer sets (assuming max 50 questions as an arbitrary limit for cleanup)

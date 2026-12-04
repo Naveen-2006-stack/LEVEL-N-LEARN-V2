@@ -661,12 +661,13 @@ export const quizController = {
         return reply.code(401).send({ success: false, error: 'Authentication required to host a live session' });
       }
 
-      const { quizId, customRoomPin } = request.body || {};
+      const { quizId, customRoomPin, mode } = request.body || {};
 
       const session = await gameEngineService.createSession({
         quizId,
         hostId: decoded.userId,
         roomPin: customRoomPin,
+        mode, // question-swap: 'swap' opens a blank room for player-written questions
       });
 
       return reply.code(201).send({

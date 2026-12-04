@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
-  Sparkles, Plus, Play, Pencil, Trash2, Search, ShieldAlert, BookOpen, RefreshCw, BarChart3, Copy, Share2,
+  Sparkles, Plus, Play, Pencil, Trash2, Search, ShieldAlert, BookOpen, RefreshCw, BarChart3, Copy, Share2, Shuffle,
 } from 'lucide-react';
 import authService from '../services/authService.js';
 import AppShell from './common/AppShell.jsx';
@@ -241,6 +241,33 @@ export function HostDashboard() {
     }
   };
 
+  /* ---- Question Swap (question-swap): blank room, players write the questions ---- */
+  const handleHostSwap = async () => {
+    if (hostingRef.current) return;
+    hostingRef.current = true;
+    setHostingId('swap');
+    try {
+      const res = await fetch('/api/sessions', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+        body: JSON.stringify({ token, mode: 'swap' }),
+      });
+      const result = await res.json().catch(() => ({}));
+      const pin = result.data?.roomPin;
+      if (!res.ok || !result.success || !pin) {
+        toast.error(`Could not open a Question Swap room: ${result.error || 'unknown error'}.`);
+        return;
+      }
+      track('host_swap');
+      navigate(`/arena/${pin}`);
+    } catch (err) {
+      toast.error(`Could not open a Question Swap room: ${err.message}`);
+    } finally {
+      hostingRef.current = false;
+      if (mounted.current) setHostingId(null);
+    }
+  };
+
   /* ---- Duplicate ---- */
   const handleDuplicate = async (quiz) => {
     if (duplicatingId) return;
@@ -307,6 +334,7 @@ export function HostDashboard() {
             <Button variant="secondary" onClick={() => navigate('/homework')}>Homework</Button>
             <Button id="create-manual-quiz-btn" variant="secondary" icon={<Plus />} onClick={() => openEditor(null)}>New quiz</Button>
             <Button id="generate-ai-quiz-btn" icon={<Sparkles />} onClick={openGenerate}>Generate with AI</Button>
+            <Button id="host-swap-btn" variant="secondary" icon={<Shuffle />} onClick={handleHostSwap} loading={hostingId === 'swap'} title="Open a blank room where players write the questions">Question Swap</Button>
             <Button variant="ghost" icon={<BarChart3 />} onClick={() => navigate('/reports')}>Reports</Button>
             {isSuperAdmin && (
               <Button variant="ghost" icon={<ShieldAlert />} onClick={() => navigate('/admin-console')}>Admin console</Button>

@@ -99,6 +99,18 @@ export const reportService = {
 
   /** Persist the answer log and keep an in-memory snapshot. Never throws. */
   async flush(roomPin, ctx, { sessionId, meta, leaderboard }) {
+    // question-swap: which question each player wrote (account id -> question index). Kept
+    // server-side only, so reports don't count a sat-out question as missed.
+    const ownByUser = {};
+    if (meta?.mode === 'swap') {
+      (ctx.questions || []).forEach((q, i) => {
+        const uid = q?.author_id ? ctx.userIds[q.author_id] : null;
+        if (uid) ownByUser[uid] = i;
+      });
+      try {
+        await supabase.from('game_sessions').update({ settings: { mode: 'swap', own: ownByUser } }).eq('id', sessionId);
+      } catch { /* best effort: reports then fall back to plain totals */ }
+    }
     try {
       const rows = [];
       const mapped = [];
@@ -129,8 +141,9 @@ export const reportService = {
           end_time: new Date().toISOString(),
           status: 'completed',
         },
-        quizTitle: null,
-        questions: ctx.questions,
+        quizTitle: meta.mode === 'swap' ? 'Question Swap' : null, // question-swap
+        ownByUser, // question-swap (never sent to clients)
+        questions: (ctx.questions || []).map(({ author_id, ...q }) => q), // question-swap: authors stay private
         answers: mapped,
         results: leaderboard.map((p) => ({
           player_id: ctx.userIds[p.playerId] || null,
@@ -189,6 +202,7 @@ export const reportService = {
 
   async _quizTitle(loaded) {
     if (loaded.quizTitle) return loaded.quizTitle;
+    if (loaded.session?.settings?.mode === 'swap') return 'Question Swap'; // question-swap
     if (loaded.session.quiz_id) {
       try { return (await quizService.getQuizById(loaded.session.quiz_id)).title; } catch { /* none */ }
     }
@@ -259,7 +273,7 @@ export const reportService = {
           if (out.has(s.id)) continue;
           const a = agg[s.id] || { n: 0, sum: 0 };
           out.set(s.id, {
-            id: s.id, quizTitle: titles[s.quiz_id] || (s.quiz_id ? 'Quiz' : 'Demo quiz'),
+            id: s.id, quizTitle: titles[s.quiz_id] || (s.quiz_id ? 'Quiz' : s.settings?.mode === 'swap' ? 'Question Swap' : 'Demo quiz'),
             date: s.end_time || s.start_time, status: s.status, roomPin: s.room_pin,
             players: a.n, avgScore: a.n ? Math.round(a.sum / a.n) : 0,
           });
@@ -275,7 +289,7 @@ export const reportService = {
     const results = await this._results(loaded);
     const { answers, pending } = await this._answers(loaded);
     const title = await this._quizTitle(loaded);
-    return buildReport({ session: loaded.session, title, questions, results, answers, pending });
+    return buildReport({ session: loaded.session, title, questions, results, answers, pending, ownByUser: ownMapOf(loaded) });
   },
 
   /** GET /sessions/:id/my-review */
@@ -290,7 +304,9 @@ export const reportService = {
     if (!played) return { played: false };
     const questions = await this._questionsFor(loaded);
     const byIndex = new Map(answers.map((a) => [Number(a.question_index), a]));
+    const ownIdx = ownMapOf(loaded)[userId]; // question-swap: the question this player wrote (sat out)
     const items = questions.map((q, i) => {
+      if (i === ownIdx) return null;
       const a = byIndex.get(i);
       return {
         index: i,
@@ -305,14 +321,20 @@ export const reportService = {
     return {
       played: true,
       quizTitle: await this._quizTitle(loaded),
-      questions: items,
-      missedIndexes: items.filter((x) => !x.isCorrect).map((x) => x.index),
+      questions: items.filter(Boolean),
+      missedIndexes: items.filter((x) => x && !x.isCorrect).map((x) => x.index),
     };
   },
 };
 
 /** Pure aggregation, exported for tests. */
-export function buildReport({ session, title, questions, results, answers, pending }) {
+/** question-swap: account id -> index of the question that player wrote (server-side only). */
+function ownMapOf(loaded) {
+  const m = loaded?.ownByUser || loaded?.session?.settings?.own;
+  return m && typeof m === 'object' ? m : {};
+}
+
+export function buildReport({ session, title, questions, results, answers, pending, ownByUser = {} }) {
   const total = questions.length;
   const byQ = new Map();
   for (const a of answers) {
@@ -352,14 +374,16 @@ export function buildReport({ session, title, questions, results, answers, pendi
   const students = results.map((r) => {
     const p = perPlayer.get(r.player_id);
     const correctCount = p ? p.c : (Number.isFinite(r.correct_count) ? r.correct_count : null);
+    // question-swap: a player's own question was never theirs to answer
+    const myTotal = Number.isInteger(ownByUser[r.player_id]) ? Math.max(0, total - 1) : total;
     return {
       playerId: r.player_id,
       name: r.nickname || r.name || 'Player',
       realName: r.name || null,
       score: r.final_score || 0,
       correctCount,
-      total,
-      accuracy: correctCount !== null && total ? Math.round((correctCount / total) * 100) : null,
+      total: myTotal,
+      accuracy: correctCount !== null && myTotal ? Math.round((correctCount / myTotal) * 100) : null,
       avgTimeMs: p && p.tn ? Math.round(p.t / p.tn) : null,
       violations: Array.isArray(r.violation_logs) ? r.violation_logs.length : 0,
     };

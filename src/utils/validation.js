@@ -95,6 +95,7 @@ export const schemas = {
       quizId: optStr(128),
       customRoomPin: z.string().regex(PIN_REGEX, 'customRoomPin must be a 6-digit PIN').optional().nullable(),
       token: optStr(2048),
+      mode: z.enum(['quiz', 'swap']).optional(), // question-swap
     }),
   },
   validatePinBody: { body: z.object({ pin: z.union([str(32), z.number()]).optional() }) },
@@ -163,6 +164,16 @@ export const schemas = {
         z.array(z.number().int().min(0).max(20)).max(20),
       ]).optional().nullable(),
       responseTimeMs: z.coerce.number().min(-1e9).max(1e9).optional(),
+    }),
+  },
+  swapQuestion: { // question-swap (content limits are enforced in swapService)
+    body: z.object({
+      roomPin: z.unknown().optional(),
+      playerToken: optStr(2048),
+      questionText: optStr(1000),
+      options: z.array(z.string().max(500)).max(6).optional(),
+      correctOption: z.coerce.number().int().min(0).max(5).optional(),
+      withdraw: z.boolean().optional(),
     }),
   },
   end: {
