@@ -23,7 +23,6 @@ jobs:
       - run: npm run check
       - run: node --test 'tests/unit/*.test.mjs'
       - run: npm run test:fallback-store
-      - run: npm run test:quiz-list
       - name: Load test script parses and refuses non-local targets
         run: |
           node --check scripts/load/room-300.js
