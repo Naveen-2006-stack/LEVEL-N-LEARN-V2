@@ -17,6 +17,7 @@ import { reportRoutes } from './routes/reportRoutes.js';
 import { checkRedisHealth, closeRedis, redisReady, getLiveRedisClient } from './config/redis.js';
 import { progressRoutes } from './routes/progressRoutes.js';
 import { assignmentRoutes } from './routes/assignmentRoutes.js';
+import { cronRoutes } from './routes/cronRoutes.js';
 import { rateLimits } from './utils/rateLimits.js';
 import { initServerSentry, captureServerError, monitoringCsp } from './utils/observability.js';
 
@@ -240,6 +241,7 @@ await server.register(gameRoutes, { prefix: '/api' });
 await server.register(reportRoutes, { prefix: '/api' });
 await server.register(progressRoutes, { prefix: '/api' });
 await server.register(assignmentRoutes, { prefix: '/api' });
+await server.register(cronRoutes, { prefix: '/api' });
 
 // 6. Start server (only when run directly / self-hosted; Vercel imports the handler below)
 let shuttingDown = false;

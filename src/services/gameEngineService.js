@@ -846,7 +846,7 @@ export const gameEngineService = {
    * Module 4: Session Teardown
    * Flushes final cached leaderboard & player stats (including violation_logs) from Redis into Supabase.
    */
-  async teardownSession(roomPin, hostId) {
+  async teardownSession(roomPin, hostId, { system = false } = {}) {
     const metaKey = `room:${roomPin}:meta`;
     const meta = await redis.hgetall(metaKey);
 
@@ -854,7 +854,8 @@ export const gameEngineService = {
       throw new Error(`Active session meta not found for room PIN ${roomPin}`);
     }
 
-    if (!hostId || meta.host_id !== hostId) {
+    // `system` is only passed by the server's idle-session sweep, never from a request body.
+    if (!system && (!hostId || meta.host_id !== hostId)) {
       throw new Error('Unauthorized: only the room host can end this session');
     }
 

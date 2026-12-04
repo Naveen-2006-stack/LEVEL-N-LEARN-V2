@@ -2,6 +2,7 @@ import { quizService } from '../services/quizService.js';
 import { generateAndPersistQuiz } from '../services/llm/llmEngine.js';
 import { generateSingleQuestion } from '../services/llm/questionGenerator.js';
 import { gameEngineService, inMemorySessions } from '../services/gameEngineService.js';
+import { sessionExpiryService, IDLE_END_MESSAGE } from '../services/sessionExpiryService.js';
 import { supabase } from '../config/supabase.js';
 import { redis } from '../config/redis.js';
 import { signAuthToken, hashPassword, verifyPassword, verifyAuthToken } from '../utils/cryptoUtils.js';
@@ -331,6 +332,13 @@ export const quizController = {
         });
       }
 
+      // 0. A room idle for over an hour is ended now rather than reported as joinable.
+      try {
+        if (await sessionExpiryService.checkAndTouch(cleanPin, { touch: false }) === 'expired') {
+          return reply.code(410).send({ success: false, code: 'QUIZ_ENDED', error: IDLE_END_MESSAGE });
+        }
+      } catch { /* fall through to the normal checks */ }
+
       // 1. Check Redis Room Metadata
       const metaKey = `room:${cleanPin}:meta`;
       const meta = await redis.hgetall(metaKey);
@@ -365,7 +373,7 @@ export const quizController = {
           .single();
 
         if (!dbErr && dbSession) {
-          if (dbSession.status === 'completed' || dbSession.status === 'ended') {
+          if (['completed', 'ended', 'abandoned'].includes(dbSession.status)) {
             return reply.code(410).send({
               success: false,
               code: 'QUIZ_ENDED',
@@ -663,11 +671,23 @@ export const quizController = {
 
       const { quizId, customRoomPin } = request.body || {};
 
+      // A custom PIN held by a room idle for over an hour is ended first, so it can be reused.
+      if (customRoomPin && /^\d{6}$/.test(String(customRoomPin))) {
+        await sessionExpiryService.checkAndTouch(String(customRoomPin), { touch: false }).catch(() => {});
+      }
+
       const session = await gameEngineService.createSession({
         quizId,
         hostId: decoded.userId,
         roomPin: customRoomPin,
       });
+
+      // Opportunistic idle-room cleanup (throttled to once per 5 min, capped at 3s)
+      // so stale rooms get ended even between scheduled cron runs.
+      await Promise.race([
+        sessionExpiryService.maybeSweep().catch(() => null),
+        new Promise((resolve) => setTimeout(resolve, 3000)),
+      ]);
 
       return reply.code(201).send({
         success: true,
