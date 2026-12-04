@@ -3,7 +3,7 @@ import { adminController } from '../controllers/adminController.js';
 import { requireAdmin, requireUser } from '../utils/adminAuth.js';
 import { validate } from '../utils/validation.js';
 import { rateLimits } from '../utils/rateLimits.js';
-import { FEEDBACK_STATUSES, ROLES } from '../services/adminService.js';
+import { FEEDBACK_STATUSES } from '../services/adminService.js';
 
 const uuidParam = z.object({ id: z.string().uuid() });
 
@@ -15,7 +15,6 @@ const schemas = {
       offset: z.coerce.number().int().min(0).max(1_000_000).optional().default(0),
     }),
   },
-  setRole: { params: uuidParam, body: z.object({ role: z.enum(ROLES) }) },
   listFeedback: { query: z.object({ status: z.enum(FEEDBACK_STATUSES).optional() }) },
   setFeedback: { params: uuidParam, body: z.object({ status: z.enum(FEEDBACK_STATUSES) }) },
   submitFeedback: { body: z.object({ message: z.string().min(1).max(2000) }) },
@@ -31,7 +30,7 @@ const admin = (schema) => ({
 export async function adminRoutes(fastify) {
   fastify.get('/admin/overview', admin(), adminController.overview);
   fastify.get('/admin/users', admin(schemas.listUsers), adminController.listUsers);
-  fastify.patch('/admin/users/:id/role', admin(schemas.setRole), adminController.setUserRole);
+  // No role-changing endpoint: admin access is set only in the database (npm run seed:admin).
   fastify.get('/admin/feedback', admin(schemas.listFeedback), adminController.listFeedback);
   fastify.patch('/admin/feedback/:id', admin(schemas.setFeedback), adminController.setFeedbackStatus);
 
