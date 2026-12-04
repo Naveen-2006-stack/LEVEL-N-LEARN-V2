@@ -637,43 +637,45 @@ export const quizService = {
   },
 
   /**
-   * Lists all quizzes (with optional pagination).
+   * Lists the caller's own quizzes (with optional pagination), plus any
+   * quizzes shared with them. Other users' quizzes are never listed, so a
+   * new account starts with an empty library instead of everyone's quizzes.
    */
-  async listQuizzes(limit = 50, offset = 0, { sharedRoles } = {}) {
+  async listQuizzes(limit = 50, offset = 0, { ownerId, sharedRoles } = {}) {
+    if (!ownerId) return { quizzes: [], total: 0 };
+
     const { data: quizzes, error, count } = await supabase
       .from('quizzes')
       .select('*, creator:users(id, username), questions(count)', { count: 'exact' })
+      .eq('creator_id', ownerId)
       .order('created_at', { ascending: false })
       .range(offset, offset + limit - 1);
 
-    const memoryList = (await quizzesStore.values()).map((q) => ({
-      id: q.id,
-      title: q.title,
-      description: q.description || '',
-      creator_id: q.creator_id,
-      creator: null,
-      count: q.questions ? q.questions.length : 0,
-      topic: q.description?.slice(0, 35) || 'General',
-      tags: q.tags || [],
-      course: q.course || null,
-      shared_role: sharedRoles?.get(q.id) || null,
-      created_at: q.created_at,
-    }));
+    const memoryList = (await quizzesStore.values())
+      .filter((q) => q.creator_id === ownerId || sharedRoles?.has(q.id))
+      .map((q) => ({
+        id: q.id,
+        title: q.title,
+        description: q.description || '',
+        creator_id: q.creator_id,
+        creator: null,
+        count: q.questions ? q.questions.length : 0,
+        topic: q.description?.slice(0, 35) || 'General',
+        tags: q.tags || [],
+        course: q.course || null,
+        shared_role: sharedRoles?.get(q.id) || null,
+        created_at: q.created_at,
+      }));
 
     if (error) {
-      return {
-        quizzes: [
-          ...memoryList,
-          { id: 'q_001', title: 'SRMIST Data Structures & Algorithms', count: 5, topic: 'DSA', difficulty: 'Hard' },
-          { id: 'q_002', title: 'Web Development & Fastify API Quiz', count: 8, topic: 'Web Dev', difficulty: 'Medium' },
-          { id: 'q_003', title: 'Operating Systems & Concurrency', count: 5, topic: 'Core CS', difficulty: 'Medium' },
-        ],
-        total: memoryList.length + 3,
-      };
+      // Don't invent placeholder quizzes: show only what we really have.
+      if (memoryList.length) return { quizzes: memoryList, total: memoryList.length };
+      throw new Error(`Failed to load quizzes: ${error.message}`);
     }
 
     // Quizzes shared with the caller may fall outside this page: fetch the missing ones.
     let rows = quizzes || [];
+    let sharedExtra = 0;
     if (sharedRoles && sharedRoles.size) {
       const have = new Set(rows.map((r) => r.id));
       const missing = Array.from(sharedRoles.keys()).filter((id) => !have.has(id) && !memoryList.some((m) => m.id === id));
@@ -683,6 +685,7 @@ export const quizService = {
           .select('*, creator:users(id, username), questions(count)')
           .in('id', missing);
         rows = [...rows, ...(extra || [])];
+        sharedExtra = (extra || []).length;
       }
     }
 
@@ -703,7 +706,7 @@ export const quizService = {
       }))
     ];
 
-    return { quizzes: formattedQuizzes, total: (count || 0) + memoryList.length };
+    return { quizzes: formattedQuizzes, total: (count || 0) + sharedExtra + memoryList.length };
   },
 
   /**
