@@ -24,19 +24,6 @@ export const adminController = {
     }
   },
 
-  async setUserRole(request, reply) {
-    try {
-      const user = await adminService.setUserRole({
-        actorId: request.account.id,
-        targetId: request.params.id,
-        role: request.body.role,
-      });
-      request.log.warn({ actor: request.account.id, target: request.params.id, role: request.body.role }, 'Admin changed account role');
-      return reply.send({ success: true, data: user });
-    } catch (err) {
-      return send(reply, err, 'Could not change the role.');
-    }
-  },
 
   async listFeedback(request, reply) {
     try {

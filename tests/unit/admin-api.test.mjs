@@ -106,33 +106,15 @@ try {
     assert.equal(r.json.data.users[0].has_password, true);
     assert.ok(!('password_hash' in r.json.data.users[0]) && !('salt' in r.json.data.users[0]));
   });
-  await test('admin cannot change own role', async () => {
-    assert.equal((await call('PATCH', `/api/admin/users/${admin.id}/role`, { token: tok(admin), body: { role: 'user' } })).status, 400);
-  });
-  await test('promote then demote another account', async () => {
-    let r = await call('PATCH', `/api/admin/users/${student.id}/role`, { token: tok(admin), body: { role: 'super_admin' } });
-    assert.equal(r.status, 200); assert.equal(r.json.data.role, 'super_admin');
-    r = await call('PATCH', `/api/admin/users/${admin.id}/role`, { token: tok(student), body: { role: 'user' } });
-    assert.equal(r.status, 200);
-    // now student is the only usable admin: cannot be demoted, and the old admin token stops working at once
-    assert.equal((await call('GET', '/api/admin/overview', { token: tok(admin, 'super_admin') })).status, 403);
-    admin.role = 'super_admin';
-    r = await call('PATCH', `/api/admin/users/${student.id}/role`, { token: tok(admin), body: { role: 'user' } });
-    assert.equal(r.status, 200);
-  });
-  await test('last admin who can sign in cannot be removed', async () => {
-    // Only `admin` has a password among admins; the passwordless stray admin tries to demote it.
-    const r = await call('PATCH', `/api/admin/users/${admin.id}/role`, { token: tok(stray), body: { role: 'user' } });
-    assert.equal(r.status, 409);
+  await test('there is no way to change roles through the API', async () => {
+    // Admin access is set only in the database (npm run seed:admin). Even an admin cannot promote or demote.
+    for (const [target, role] of [[student, 'super_admin'], [admin, 'user'], [legacy, 'super_admin']]) {
+      const r = await call('PATCH', `/api/admin/users/${target.id}/role`, { token: tok(admin), body: { role } });
+      assert.equal(r.status, 404);
+    }
+    assert.equal(student.role, 'user');
+    assert.equal(legacy.role, 'user');
     assert.equal(admin.role, 'super_admin');
-  });
-  await test('accounts without a password cannot be made admin', async () => {
-    const r = await call('PATCH', `/api/admin/users/${legacy.id}/role`, { token: tok(admin), body: { role: 'super_admin' } });
-    assert.equal(r.status, 200); // legacy has a password
-    await call('PATCH', `/api/admin/users/${legacy.id}/role`, { token: tok(admin), body: { role: 'user' } });
-    const nopw = { id: crypto.randomUUID(), username: 'np1', email: 'np1@srmist.edu.in', role: 'user', is_verified: true, created_at: '2026-01-07', password_hash: null, salt: null };
-    tables.users.push(nopw);
-    assert.equal((await call('PATCH', `/api/admin/users/${nopw.id}/role`, { token: tok(admin), body: { role: 'super_admin' } })).status, 409);
   });
   await test('feedback: users submit, sender comes from the account, admin triages', async () => {
     let r = await call('POST', '/api/feedback', { body: { message: 'hello' } });

@@ -1,8 +1,9 @@
 #!/usr/bin/env node
 /**
- * Creates or promotes the LevelNLearn admin account. This is the ONLY way an
- * account becomes super_admin besides an existing admin using the admin console;
- * no email address is special in the app code.
+ * Creates or promotes the LevelNLearn admin account. This (or editing
+ * users.role directly in the database) is the ONLY way an account becomes
+ * super_admin; the app has no endpoint or UI for changing roles, and no email
+ * address is special in the app code.
  *
  * Usage (needs SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY in .env or the shell):
  *   ADMIN_EMAIL=you@example.org npm run seed:admin

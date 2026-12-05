@@ -2,7 +2,7 @@ import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Users, Inbox, ArrowLeft, RefreshCw, ShieldCheck, FileQuestion, Radio, Search } from 'lucide-react';
 import AppShell from './common/AppShell.jsx';
-import { Button, Card, Badge, StatCard, Alert, EmptyState, Skeleton, Modal, TextInput } from './common/UIComponents.jsx';
+import { Button, Card, Badge, StatCard, Alert, EmptyState, Skeleton, TextInput } from './common/UIComponents.jsx';
 import authService from '../services/authService.js';
 import '../styles/globals.css';
 import '../styles/pages/admin.css';
@@ -27,7 +27,7 @@ const fmtDate = (v) => {
 };
 
 /**
- * SuperAdminConsole - overview stats, feedback triage and account/role management.
+ * SuperAdminConsole - overview stats, feedback triage and account list.
  * Access is gated client-side by RequireAdmin and enforced by the server.
  */
 export function SuperAdminConsole() {
@@ -52,9 +52,6 @@ export function SuperAdminConsole() {
 
   const [error, setError] = useState('');
   const [status, setStatus] = useState('');
-  const [roleTarget, setRoleTarget] = useState(null);
-  const [roleBusy, setRoleBusy] = useState(false);
-  const [roleError, setRoleError] = useState('');
 
   const mounted = useRef(true);
   useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
@@ -150,27 +147,9 @@ export function SuperAdminConsole() {
     finally { if (mounted.current) setBusyFeedback(null); }
   };
 
-  const confirmRole = async () => {
-    if (!roleTarget) return;
-    const nextRole = roleTarget.role === 'super_admin' ? 'user' : 'super_admin';
-    setRoleBusy(true);
-    setRoleError('');
-    try {
-      await api(`/users/${roleTarget.id}/role`, { method: 'PATCH', body: JSON.stringify({ role: nextRole }) });
-      if (!mounted.current) return;
-      setStatus(`${roleTarget.email || roleTarget.username} is now ${nextRole === 'super_admin' ? 'an admin' : 'a regular user'}.`);
-      setRoleTarget(null);
-      loadUsers();
-      loadOverview();
-    } catch (e) { if (mounted.current) setRoleError(e.message); }
-    finally { if (mounted.current) setRoleBusy(false); }
-  };
-
   const stat = (v) => (overview ? v : '–');
   const from = total === 0 ? 0 : offset + 1;
   const to = Math.min(offset + users.length, total);
-  const targetName = roleTarget ? (roleTarget.email || roleTarget.username) : '';
-  const promoting = roleTarget && roleTarget.role !== 'super_admin';
 
   return (
     <AppShell>
@@ -303,11 +282,7 @@ export function SuperAdminConsole() {
                           <td data-label="Password set">{u.has_password ? 'Yes' : 'No'}</td>
                           <td className="when" data-label="Joined">{fmtDate(u.created_at)}</td>
                           <td className="act">
-                            {isSelf ? <span className="admin-note">You</span> : (
-                              <Button size="sm" variant={isAdmin ? 'secondary' : 'primary'} onClick={() => { setRoleError(''); setRoleTarget(u); }}>
-                                {isAdmin ? 'Remove admin' : 'Make admin'}
-                              </Button>
-                            )}
+                            {isSelf && <span className="admin-note">You</span>}
                           </td>
                         </tr>
                       );
@@ -329,24 +304,6 @@ export function SuperAdminConsole() {
         )}
       </div>
 
-      <Modal
-        open={!!roleTarget}
-        onClose={roleBusy ? undefined : () => setRoleTarget(null)}
-        title={promoting ? 'Make admin?' : 'Remove admin?'}
-        footer={(
-          <>
-            <Button variant="secondary" onClick={() => setRoleTarget(null)} disabled={roleBusy}>Cancel</Button>
-            <Button variant={promoting ? 'primary' : 'danger'} onClick={confirmRole} loading={roleBusy}>{promoting ? 'Make admin' : 'Remove admin'}</Button>
-          </>
-        )}
-      >
-        <p>
-          {promoting
-            ? <>Give <strong>{targetName}</strong> full admin access, including account roles and feedback?</>
-            : <>Remove admin access from <strong>{targetName}</strong>? They will become a regular user.</>}
-        </p>
-        {roleError && <Alert variant="error">{roleError}</Alert>}
-      </Modal>
     </AppShell>
   );
 }
