@@ -458,18 +458,18 @@ export const quizController = {
   },
 
   /**
-   * GET /api/quizzes - List quizzes
+   * GET /api/quizzes - List the caller's own quizzes plus quizzes shared with them
    */
   async listQuizzes(request, reply) {
     try {
       const { limit, offset } = request.query || {};
-      // Optional identity: lets the list flag quizzes shared with the caller (shared_role).
+      // Each user sees only their own quizzes and ones shared with them; no identity means an empty list.
       const me = getVerifiedIdentity(request);
       const sharedRoles = me?.userId ? await getSharedRoles(me.userId) : undefined;
       const result = await quizService.listQuizzes(
         parseInt(limit || '20', 10),
         parseInt(offset || '0', 10),
-        { sharedRoles }
+        { ownerId: me?.userId || null, sharedRoles }
       );
       return reply.send({
         success: true,

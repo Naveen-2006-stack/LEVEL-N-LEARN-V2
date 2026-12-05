@@ -290,7 +290,7 @@ export function HostDashboard() {
   };
 
   const kpis = [
-    { label: 'Quizzes in library', value: quizzes.length },
+    { label: 'Quizzes in your library', value: quizzes.length },
     { label: 'Total questions', value: totalQuestions },
     ...(currentUser?.id ? [{ label: 'Created by you', value: mineCount }] : []),
   ];
