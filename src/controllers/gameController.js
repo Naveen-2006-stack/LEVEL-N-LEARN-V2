@@ -1,25 +1,18 @@
 import { gameEngineService } from '../services/gameEngineService.js';
 import { verifyAuthToken } from '../utils/cryptoUtils.js';
-import { supabase } from '../config/supabase.js';
 import { lobbyIdentityService } from '../services/lobbyIdentityService.js'; // lobby-identity
 
-// Helper to broadcast via Supabase Realtime from the server (REST broadcast).
-// Realtime fan-out is best-effort: a broadcast failure must never fail the
-// request (game state is already committed in Redis), and the channel is always
-// released so serverless instances do not leak sockets/listeners.
-async function broadcastToRoom(roomPin, event, data) {
-  let channel;
-  try {
-    channel = supabase.channel(`room:${roomPin}`);
-    await Promise.race([
-      channel.send({ type: 'broadcast', event, payload: data }),
-      new Promise((_, rej) => setTimeout(() => rej(new Error('broadcast timeout')), 4000)),
-    ]);
-  } catch (e) {
-    console.warn(`[Broadcast] ${event} for room ${roomPin} failed: ${e.message}`);
-  } finally {
-    if (channel) supabase.removeChannel(channel).catch(() => {});
-  }
+import { broadcastToRoom } from '../utils/roomBroadcast.js';
+import { sessionExpiryService, IDLE_END_MESSAGE } from '../services/sessionExpiryService.js';
+
+// Ends a room that has been idle for over an hour instead of letting it resume.
+// Real actions also record activity; passive reads pass { touch: false }.
+async function rejectIfIdle(roomPin, reply, opts) {
+  let state = 'ok';
+  try { state = await sessionExpiryService.checkAndTouch(roomPin, opts); } catch { /* never block play on this */ }
+  if (state !== 'expired') return false;
+  reply.code(410).send({ success: false, code: 'QUIZ_ENDED', error: IDLE_END_MESSAGE });
+  return true;
 }
 
 export const gameController = {
@@ -43,6 +36,7 @@ export const gameController = {
 
       // playerId is NEVER accepted from the client -- gameEngineService.joinPlayer
       // resumes it from rejoinToken/account mapping or mints a fresh one.
+      if (await rejectIfIdle(trimmedPin, reply)) return reply;
       const result = await gameEngineService.joinPlayer(trimmedPin, { username, userId, rejoinPlayerId, rejoinToken, nickname, avatar, probe });
 
       // lobby-identity: probe tells the client to show the nickname/avatar step first
@@ -98,6 +92,7 @@ export const gameController = {
         return reply.code(401).send({ error: 'Unauthorized: Invalid or missing host session token' });
       }
       const hostId = decoded.userId;
+      if (await rejectIfIdle(trimmedPin, reply)) return reply;
 
       if (actionType === 'start_game') {
         const result = await gameEngineService.startGame(trimmedPin, hostId);
@@ -148,6 +143,7 @@ export const gameController = {
       if (!pin) return reply.code(400).send({ error: 'Room PIN is required' });
       const ok = await gameEngineService.canViewRoom(pin, { playerToken, hostToken: token });
       if (!ok) return reply.code(401).send({ error: 'Unauthorized' });
+      if (await rejectIfIdle(pin, reply, { touch: false })) return reply;
       const leaderboard = await gameEngineService.getLeaderboard(pin);
       return reply.send({ success: true, data: { leaderboard, teamBoard: await gameEngineService.getTeamBoard(pin, leaderboard) } });
     } catch (err) {
@@ -166,6 +162,7 @@ export const gameController = {
       if (!decoded || !decoded.userId) {
         return reply.code(401).send({ error: 'Unauthorized: Invalid or missing host session token' });
       }
+      if (await rejectIfIdle(roomPin.trim(), reply, { touch: false })) return reply;
       const stats = await gameEngineService.getHostStats(roomPin.trim(), decoded.userId);
       return reply.send({ success: true, data: stats });
     } catch (err) {
@@ -181,6 +178,8 @@ export const gameController = {
       if (!playerToken || !breachType) {
         return reply.code(400).send({ error: 'Missing playerToken or breachType' });
       }
+
+      if (typeof roomPin === 'string' && await rejectIfIdle(roomPin.trim(), reply, { touch: false })) return reply;
 
       // 1. Record violation in Redis array (identity derived from the token)
       const result = await gameEngineService.recordViolation(roomPin, {
@@ -232,6 +231,8 @@ export const gameController = {
       if (!playerToken) {
         return reply.code(401).send({ error: 'Unauthorized: Missing playerToken' });
       }
+
+      if (await rejectIfIdle(trimmedPin, reply)) return reply;
 
       const result = await gameEngineService.processAnswerSubmission(trimmedPin, {
         playerToken,

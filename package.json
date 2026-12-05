@@ -18,7 +18,8 @@
     "seed:admin": "node scripts/seed-admin.js",
     "test:admin": "node tests/unit/admin-api.test.mjs",
     "test:auth-migration": "node tests/unit/supabase-auth.test.mjs",
-    "test:quiz-list": "node tests/unit/quiz-list.test.mjs"
+    "test:quiz-list": "node tests/unit/quiz-list.test.mjs",
+    "test:idle-expiry": "node tests/unit/idle-expiry.test.mjs"
   },
   "dependencies": {
     "@fastify/cors": "^10.0.1",
