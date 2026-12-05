@@ -669,7 +669,7 @@ export const quizController = {
         return reply.code(401).send({ success: false, error: 'Authentication required to host a live session' });
       }
 
-      const { quizId, customRoomPin } = request.body || {};
+      const { quizId, customRoomPin, mode } = request.body || {};
 
       // A custom PIN held by a room idle for over an hour is ended first, so it can be reused.
       if (customRoomPin && /^\d{6}$/.test(String(customRoomPin))) {
@@ -680,6 +680,7 @@ export const quizController = {
         quizId,
         hostId: decoded.userId,
         roomPin: customRoomPin,
+        mode, // question-swap: 'swap' opens a blank room for player-written questions
       });
 
       // Opportunistic idle-room cleanup (throttled to once per 5 min, capped at 3s)

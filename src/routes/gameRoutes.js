@@ -9,5 +9,6 @@ export async function gameRoutes(fastify, options) {
   fastify.post('/game/host-stats', { preHandler: validate(schemas.hostStats), config: { rateLimit: rateLimits.gameplay } }, gameController.hostStats);
   fastify.post('/game/violation', { preHandler: validate(schemas.violation), config: { rateLimit: rateLimits.gameplay } }, gameController.violationDetected);
   fastify.post('/game/submit', { preHandler: validate(schemas.submit), config: { rateLimit: rateLimits.gameplay } }, gameController.submitAnswer);
+  fastify.post('/game/swap/question', { preHandler: validate(schemas.swapQuestion), config: { rateLimit: rateLimits.gameplay } }, gameController.swapQuestion); // question-swap
   fastify.post('/game/end', { preHandler: validate(schemas.end), config: { rateLimit: rateLimits.gameplay } }, gameController.endSession);
 }

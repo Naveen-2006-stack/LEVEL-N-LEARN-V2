@@ -1,6 +1,7 @@
 import { gameEngineService } from '../services/gameEngineService.js';
 import { verifyAuthToken } from '../utils/cryptoUtils.js';
 import { lobbyIdentityService } from '../services/lobbyIdentityService.js'; // lobby-identity
+import { swapService } from '../services/swapService.js'; // question-swap
 
 import { broadcastToRoom } from '../utils/roomBroadcast.js';
 import { sessionExpiryService, IDLE_END_MESSAGE } from '../services/sessionExpiryService.js';
@@ -100,6 +101,8 @@ export const gameController = {
           status: result.status,
           currentQuestionIndex: result.currentQuestionIndex,
           timeLimitSeconds: result.timeLimitSeconds,
+          // question-swap: questions were just compiled, so clients re-sync to fetch their own (personalised) list
+          resync: result.resync === true,
           message: 'Game started by host'
         });
         return reply.send({ success: true });
@@ -247,8 +250,9 @@ export const gameController = {
       await broadcastToRoom(trimmedPin, 'leaderboard_update', { leaderboard, teamBoard: await gameEngineService.getTeamBoard(trimmedPin, leaderboard) });
       // Per-player result event. correctOption is deliberately NOT in this room-wide
       // broadcast: other players may not have answered yet and would see the key.
+      // No playerId here: in Question Swap rooms it would reveal who wrote each question
+      // (the author is the one player who never answers). Clients ignore this event.
       await broadcastToRoom(trimmedPin, 'answer_result', {
-        playerId: result.playerId,
         questionIndex: parseInt(questionIndex, 10),
         isCorrect: result.isCorrect,
         pointsAwarded: result.pointsAwarded,
@@ -279,6 +283,26 @@ export const gameController = {
         : msg.includes('does not exist') ? 404
         : 500;
       return reply.code(status).send({ success: false, error: status === 500 ? `Failed to process answer: ${msg}` : msg });
+    }
+  },
+
+  // question-swap: a player saves/replaces (or withdraws) their question while the room is in the lobby.
+  swapQuestion: async (request, reply) => {
+    try {
+      const { roomPin, playerToken, questionText, options, correctOption, withdraw } = request.body || {};
+      const pin = typeof roomPin === 'string' ? roomPin.trim() : '';
+      if (!pin) return reply.code(400).send({ success: false, error: 'Room PIN is required' });
+      if (!playerToken) return reply.code(401).send({ success: false, error: 'Unauthorized: Missing playerToken' });
+      const result = withdraw
+        ? await swapService.withdraw(pin, { playerToken })
+        : await swapService.submit(pin, { playerToken, questionText, options, correctOption });
+      // Room-wide: counts and writer ids only, never the question.
+      await broadcastToRoom(pin, 'swap_progress', result.progress);
+      return reply.send({ success: true, data: { mine: result.question || null, progress: result.progress } });
+    } catch (err) {
+      const msg = err.message || '';
+      const status = err.statusCode || (msg.includes('Unauthorized') ? 401 : 500);
+      return reply.code(status).send({ success: false, error: status === 500 ? `Failed to save question: ${msg}` : msg, code: err.code });
     }
   },
 

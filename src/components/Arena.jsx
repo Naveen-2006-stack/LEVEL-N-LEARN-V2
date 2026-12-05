@@ -2,7 +2,7 @@ import React, { useState, useEffect, useRef, useMemo, useCallback } from 'react'
 import { useNavigate } from 'react-router-dom';
 import { useReducedMotion } from 'framer-motion';
 import {
-  CheckCircle2, XCircle, Clock, Users, ArrowLeft, ArrowRight, Zap, Flame, Trophy, WifiOff, SearchX, Settings, LogOut,
+  Check, CheckCircle2, XCircle, Clock, Users, ArrowLeft, ArrowRight, Zap, Flame, Trophy, WifiOff, SearchX, Settings, LogOut,
 } from 'lucide-react';
 import authService from '../services/authService.js';
 import { useAntiCheat } from '../hooks/useAntiCheat.js';
@@ -17,6 +17,7 @@ import { useI18n } from '../i18n/index.jsx';
 import LobbyIdentity, { AvatarBadge } from './arena/LobbyIdentity.jsx'; // lobby-identity
 import { TeamsPanel, TeamBoard } from './arena/TeamsPanel.jsx'; // lobby-identity
 import { defaultNickname, defaultAvatar } from '../shared/avatars.js'; // lobby-identity
+import { SwapWriter, SwapHostProgress, SwapSitOut } from './arena/SwapLobby.jsx'; // question-swap
 import '../styles/globals.css';
 import '../styles/pages/arena.css';
 import PracticeMode from './practice/PracticeMode.jsx';
@@ -261,6 +262,7 @@ export function Arena({ roomPin, onStatusChange }) {
 
   const handleAnswerTimeout = useCallback(() => {
     if (answeredRef.current || isHostRef.current) return;
+    if (questionsRef.current?.[questionIndexRef.current]?.own) return; // question-swap: sitting out their own question
     answeredRef.current = true;
     setHasAnswered(true);
     if (!playerTokenRef.current) return;
@@ -309,6 +311,23 @@ export function Arena({ roomPin, onStatusChange }) {
     setSubmitError('');
     setRankStart(null);
   }, []);
+
+  // question-swap: re-run the (idempotent) join to pull the freshly compiled, per-player question list.
+  const resyncState = async (attempt = 0) => {
+    const stored = loadStoredPlayerSession();
+    const identity = loadStoredIdentity();
+    try {
+      const res = await postJson('/api/game/join', {
+        roomPin, username, userId, token: userToken,
+        rejoinPlayerId: stored?.playerId, rejoinToken: stored?.playerToken,
+        nickname: identity?.nickname, avatar: identity?.avatar,
+      });
+      const data = await res.json().catch(() => null);
+      if (data?.success) { handlerRef.current?.({ event: 'room_state_sync', data: data.data }); return; }
+    } catch (e) { /* retry below */ }
+    if (attempt < 3) setTimeout(() => resyncState(attempt + 1), 1000 * (attempt + 1));
+  };
+  const swapSaved = (d) => setGameState((prev) => ({ ...prev, swap: { ...(prev.swap || {}), ...(d?.progress || {}), mine: d?.mine || null } }));
 
   /* ---------- server events ---------- */
   const handleServerEvent = (payload) => {
@@ -359,6 +378,11 @@ export function Arena({ roomPin, onStatusChange }) {
         resetQuestionState();
         setRankStart(null);
         startTimer(data.currentQuestionIndex, data.timeLimitSeconds);
+        // question-swap: the questions were only just shuffled in, so fetch this player's own copy.
+        if (event === 'game_started' && data.resync) resyncState();
+        break;
+      case 'swap_progress': // question-swap: counts + writer ids only
+        setGameState((prev) => ({ ...prev, swap: { ...(prev.swap || {}), ...data } }));
         break;
       case 'room_settings':
         setGameState((prev) => ({ ...prev, sound: !!data.sound }));
@@ -603,7 +627,9 @@ export function Arena({ roomPin, onStatusChange }) {
   const optionCount = qType === 'mcq' || qType === 'true_false' ? (currentQuestion?.options?.length || 0) : 0;
   const totalQuestions = gameState.questions?.length || 0;
   const isLastQuestion = totalQuestions > 0 && gameState.currentQuestionIndex >= totalQuestions - 1;
-  const canAnswer = status === 'active' && !isHost && !hasAnswered && timeLeft > 0 && !isObscured && !exitOpen;
+  const isOwnQuestion = !isHost && !!currentQuestion?.own; // question-swap
+  const isSwap = gameState.mode === 'swap'; // question-swap
+  const canAnswer = status === 'active' && !isHost && !isOwnQuestion && !hasAnswered && timeLeft > 0 && !isObscured && !exitOpen;
 
   useEffect(() => {
     if (!canAnswer) return undefined;
@@ -786,6 +812,9 @@ export function Arena({ roomPin, onStatusChange }) {
     const myProfile = profiles[playerId] || {}; // lobby-identity
     const playerCount = names.length;
     const myName = displayName(username);
+    const swap = gameState.swap || { count: 0, writers: [], min: 2 }; // question-swap
+    const writers = new Set(swap.writers || []);
+    const swapShort = isSwap && (swap.count || 0) < (swap.min || 2);
     return frame(
       <div className="arena-center">
         {reconnectBanner}
@@ -801,14 +830,19 @@ export function Arena({ roomPin, onStatusChange }) {
           <>
             <h1>{t('arena.lobby.youreIn')}</h1>
             <div className="arena-chip">{myProfile.avatar ? <AvatarBadge avatar={myProfile.avatar} size={32} /> : <Avatar name={username} size={32} />}<span>{myProfile.nickname || myName}</span></div>
-            <p role="status">{t('arena.lobby.waiting')}</p>
+            <p role="status">{isSwap ? t('swap.lobby.waiting') : t('arena.lobby.waiting')}</p>
+            {isSwap && <SwapWriter roomPin={roomPin} playerToken={playerTokenRef.current} saved={swap.mine || null} onSaved={swapSaved} />}
           </>
         )}
+        {isHost && isSwap && <SwapHostProgress count={swap.count || 0} playerCount={playerCount} min={swap.min || 2} />}
         <div className="arena-count" role="status"><Users size={20} aria-hidden="true" /> {t(playerCount === 1 ? 'arena.lobby.players.one' : 'arena.lobby.players.other', { count: playerCount })}</div>
         {playerCount > 0 && (
           <div className="arena-chips">
             {Object.entries(players).map(([pid, p]) => (
-              <span className="arena-chip" key={pid}>{profiles[pid]?.avatar ? <AvatarBadge avatar={profiles[pid].avatar} size={28} /> : <Avatar name={p} size={28} />}<span>{displayName(p)}</span></span>
+              <span className={`arena-chip${isSwap && writers.has(pid) ? ' has-written' : ''}`} key={pid}>
+                {profiles[pid]?.avatar ? <AvatarBadge avatar={profiles[pid].avatar} size={28} /> : <Avatar name={p} size={28} />}<span>{displayName(p)}</span>
+                {isSwap && writers.has(pid) && <span className="swap-tick" title={t('swap.chip.written')}><Check size={16} aria-hidden="true" /><span className="sr-only">{t('swap.chip.written')}</span></span>}
+              </span>
             ))}
           </div>
         )}
@@ -816,8 +850,8 @@ export function Arena({ roomPin, onStatusChange }) {
         {isHost && (
           <>
             {hostError && <Alert variant="error" className="arena-alert">{hostError}</Alert>}
-            <Button id="start-arena-btn" size="lg" icon={<Zap />} onClick={hostStartGame} disabled={playerCount === 0 || hostBusy}>
-              {playerCount === 0 ? t('arena.lobby.waitingPlayers') : t('arena.lobby.start')}
+            <Button id="start-arena-btn" size="lg" icon={<Zap />} onClick={hostStartGame} disabled={playerCount === 0 || hostBusy || swapShort}>
+              {playerCount === 0 ? t('arena.lobby.waitingPlayers') : isSwap ? t('swap.host.start') : t('arena.lobby.start')}
             </Button>
             {playerCount === 0 && (
               <p id="zero-players-warning">{t('arena.lobby.needOne')}</p>
@@ -891,6 +925,7 @@ export function Arena({ roomPin, onStatusChange }) {
   let hint = '';
   let hintLocked = false;
   if (isHost) hint = t('arena.hint.host');
+  else if (isOwnQuestion) hint = t('swap.sitout.hint'); // question-swap
   else if (hasAnswered && !revealed) { hint = t('arena.hint.lockedWaiting'); hintLocked = true; }
   else if (hasAnswered) { hint = t('arena.hint.locked'); hintLocked = true; }
   else if (timeUp) hint = t('arena.hint.timeUp');
@@ -900,7 +935,7 @@ export function Arena({ roomPin, onStatusChange }) {
   // One polite live region for what changes during a question: time milestones and "answer locked".
   // The result sheet announces the outcome, so this stays silent once feedback arrives.
   let liveMsg = '';
-  if (!revealed) {
+  if (!revealed && !isOwnQuestion) {
     if (timeUp) liveMsg = t('arena.hint.timeUp');
     else if (hasAnswered) liveMsg = t('arena.hint.lockedWaiting');
     else if (timeLeft === 10 || timeLeft === 5) liveMsg = t('arena.timer.secondsLeft', { seconds: timeLeft });
@@ -931,6 +966,7 @@ export function Arena({ roomPin, onStatusChange }) {
 
           {streakMessage && <div className="arena-streak" role="status">{streakMessage}</div>}
 
+          {isOwnQuestion ? <SwapSitOut /> : (<>
           <div className="arena-question">
             {currentQuestion?.difficulty_tier && <div className="arena-tier">{currentQuestion.difficulty_tier}</div>}
             {isHost && currentQuestion && <div className="arena-type">{QUESTION_TYPE_LABELS[qType] ? t(`qtype.${qType}`) : qType}</div>}
@@ -948,6 +984,7 @@ export function Arena({ roomPin, onStatusChange }) {
             onSubmit={submitAnswer}
             describedBy="arena-hint"
           />
+          </>)}
 
           <div id="arena-hint" className={`arena-hint${hintLocked ? ' is-locked' : ''}`}>{hint}</div>
           <p className="sr-only" role="status">{liveMsg}</p>
