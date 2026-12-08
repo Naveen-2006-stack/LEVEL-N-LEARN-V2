@@ -5,7 +5,7 @@ import { validate } from '../utils/validation.js';
 import { rateLimits } from '../utils/rateLimits.js';
 import { FEEDBACK_STATUSES } from '../services/adminService.js';
 
-const uuidParam = z.object({ id: z.string().uuid() });
+const uuidParam = z.object({ id: z.guid() });
 
 const schemas = {
   listUsers: {
