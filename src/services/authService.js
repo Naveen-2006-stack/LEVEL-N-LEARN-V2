@@ -94,16 +94,42 @@ export const authService = {
         return { data: null, error: { message: json.error || 'Registration failed.' } };
       }
 
-      // DO NOT set localStorage on registration. Return clean creation confirmation.
-      return { 
-        data: { 
-          user: json.data, 
-          message: json.message || 'Campus account created successfully! Please sign in.' 
-        }, 
-        error: null 
+      // DO NOT set localStorage on registration. The account is created only
+      // after the emailed code is confirmed (verifySignup).
+      return {
+        data: {
+          pendingVerification: !!json.pendingVerification,
+          signupId: json.data?.signupId,
+          email: json.data?.email || cleanEmail,
+          devCode: json.data?.devCode,
+          user: json.pendingVerification ? null : json.data,
+          message: json.message || 'Campus account created successfully! Please sign in.',
+        },
+        error: null,
       };
     } catch (e) {
       return { data: null, error: { message: 'Network or server error during registration.' } };
+    }
+  },
+
+  /**
+   * Finishes registration with the 6-digit code emailed to the user.
+   * Creates the account but does NOT sign in.
+   */
+  async verifySignup(signupId, email, code) {
+    try {
+      const res = await fetch(`${API_BASE}/verify-signup`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ signupId, email: (email || '').trim().toLowerCase(), code: String(code || '').trim() }),
+      });
+      const json = await res.json();
+      if (!res.ok || !json.success) {
+        return { data: null, error: { message: json.error || 'Could not confirm the code.', code: json.code } };
+      }
+      return { data: { user: json.data, message: json.message }, error: null };
+    } catch (e) {
+      return { data: null, error: { message: 'Network or server error while confirming the code.' } };
     }
   },
 

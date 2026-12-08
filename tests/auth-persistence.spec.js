@@ -1,3 +1,4 @@
+import { submitRegistration } from './helpers/signup.js';
 import { test, expect } from '@playwright/test';
 
 /**
@@ -37,7 +38,7 @@ test.describe('PLAYWRIGHT AGENT A — Account Persistence & Multi-Context Lifecy
     await page1.locator('input[type="password"]').nth(0).fill(testPassword);
     await page1.locator('input[type="password"]').nth(1).fill(testPassword);
 
-    await page1.click('button:has-text("Create Campus Account")');
+    await submitRegistration(page1);
 
     // Confirm registration succeeded
     await expect(page1.locator('text=Campus account created')).toBeVisible({ timeout: 10000 });

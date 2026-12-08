@@ -109,6 +109,7 @@ const strayId = crypto.randomUUID();
 authUsers.set(strayId, { email: 'gh3456@srmist.edu.in', password: 'attacker', app_metadata: {}, confirmed: false });
 
 const handler = (await import('../../src/server.js')).default;
+const signup = (await import('./helpers/signup.mjs')).installSignupDoubles();
 const srv = http.createServer((req, res) => handler(req, res));
 await new Promise((r) => srv.listen(0, r));
 const base = `http://127.0.0.1:${srv.address().port}`;
@@ -219,14 +220,54 @@ try {
     assert.equal((await login('ab1234@srmist.edu.in', 'student-pass-3')).status, 200);
   });
 
-  await test('registration creates the Supabase Auth account straight away', async () => {
-    const r = await post('/api/auth/srmist-register', { fullName: 'New Kid', email: 'nk1111@srmist.edu.in', password: 'new-kid-pass' });
-    assert.equal(r.status, 201, JSON.stringify(r.body));
+  await test('registration needs the emailed code, and the account moves to Supabase Auth on first sign-in', async () => {
+    const start = await post('/api/auth/srmist-register', { fullName: 'New Kid', email: 'nk1111@srmist.edu.in', password: 'new-kid-pass' });
+    assert.equal(start.status, 202, JSON.stringify(start.body));
+    assert.equal(start.body.data.devCode, undefined); // never returned when deployed
+    assert.equal(tables.users.find((x) => x.email === 'nk1111@srmist.edu.in'), undefined); // nothing created yet
+    assert.equal((await login('nk1111@srmist.edu.in', 'new-kid-pass')).status, 401);
+
+    const { signupId } = start.body.data;
+    const code = signup.codeFor('nk1111@srmist.edu.in');
+    const wrong = code === '000000' ? '111111' : '000000';
+    assert.equal((await post('/api/auth/verify-signup', { signupId: 'someone-elses-id', email: 'nk1111@srmist.edu.in', code })).status, 400);
+    assert.equal((await post('/api/auth/verify-signup', { signupId, email: 'nk1111@srmist.edu.in', code: wrong })).status, 400);
+    const ok = await post('/api/auth/verify-signup', { signupId, email: 'nk1111@srmist.edu.in', code });
+    assert.equal(ok.status, 201, JSON.stringify(ok.body));
+    assert.equal((await post('/api/auth/verify-signup', { signupId, email: 'nk1111@srmist.edu.in', code })).status, 400); // single use
+
     const u = tables.users.find((x) => x.email === 'nk1111@srmist.edu.in');
-    assert.ok(u.auth_user_id);
     assert.equal(u.role, 'user');
     assert.equal((await login('nk1111@srmist.edu.in', 'new-kid-pass')).status, 200);
+    assert.ok(row(u.id).auth_user_id); // lazy move on first sign-in
     assert.equal((await post('/api/auth/srmist-register', { fullName: 'X', email: 'nk1111@srmist.edu.in', password: 'other-pass' })).status, 409);
+  });
+
+  await test('a second sign-up for the same address cannot take over the first', async () => {
+    const victim = await post('/api/auth/srmist-register', { fullName: 'Victim', email: 'vv3333@srmist.edu.in', password: 'victim-pass' });
+    assert.equal(victim.status, 202);
+    const victimCode = signup.codeFor('vv3333@srmist.edu.in');
+    // Within the minute, a second request for the same inbox is refused.
+    assert.equal((await post('/api/auth/srmist-register', { fullName: 'Attacker', email: 'vv3333@srmist.edu.in', password: 'attacker-pass' })).status, 429);
+    signup.clearCooldowns();
+    const attacker = await post('/api/auth/srmist-register', { fullName: 'Attacker', email: 'vv3333@srmist.edu.in', password: 'attacker-pass' });
+    assert.equal(attacker.status, 202);
+    // The victim's code only works with the victim's own sign-up id.
+    assert.equal((await post('/api/auth/verify-signup', { signupId: attacker.body.data.signupId, email: 'vv3333@srmist.edu.in', code: victimCode })).status, 400);
+    assert.equal((await post('/api/auth/verify-signup', { signupId: victim.body.data.signupId, email: 'vv3333@srmist.edu.in', code: victimCode })).status, 201);
+    assert.equal((await login('vv3333@srmist.edu.in', 'victim-pass')).status, 200);
+    assert.equal((await login('vv3333@srmist.edu.in', 'attacker-pass')).status, 401);
+  });
+
+  await test('five wrong codes end the sign-up', async () => {
+    signup.clearCooldowns();
+    const start = await post('/api/auth/srmist-register', { fullName: 'Guess', email: 'gg4444@srmist.edu.in', password: 'guess-pass' });
+    const { signupId } = start.body.data;
+    const code = signup.codeFor('gg4444@srmist.edu.in');
+    const wrong = code === '000000' ? '111111' : '000000';
+    for (let i = 0; i < 4; i++) assert.equal((await post('/api/auth/verify-signup', { signupId, code: wrong })).status, 400);
+    assert.equal((await post('/api/auth/verify-signup', { signupId, code: wrong })).status, 429);
+    assert.equal((await post('/api/auth/verify-signup', { signupId, code })).status, 400); // gone
   });
 
   await test('before the DB migration (no auth_user_id column) only the legacy path runs', async () => {

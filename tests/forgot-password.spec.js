@@ -1,3 +1,4 @@
+import { registerViaApi } from './helpers/signup.js';
 import { test, expect } from '@playwright/test';
 import fs from 'fs';
 import path from 'path';
@@ -103,13 +104,11 @@ test.describe('LEVELNLEARN V2 — FORGOT PASSWORD & RESET PASSWORD MASTER AUDIT'
     test('2.1: Valid SRMIST email returns generic success response', async ({ request }) => {
       // Create user first
       const testEmail = `student_${Date.now()}@srmist.edu.in`;
-      await request.post(`${BASE_URL}/api/auth/srmist-register`, {
-        data: {
+      await registerViaApi(request, BASE_URL, {
           fullName: 'Campus Scholar',
           email: testEmail,
           password: 'InitialPassword123!',
-        },
-      });
+        });
 
       // Request password reset
       const res = await request.post(`${BASE_URL}/api/auth/forgot-password`, {
@@ -159,9 +158,7 @@ test.describe('LEVELNLEARN V2 — FORGOT PASSWORD & RESET PASSWORD MASTER AUDIT'
 
     test('2.5: Email delivery failure returns HTTP 503 without fake success', async ({ request }) => {
       const testEmail = `delivery_fail_${Date.now()}@srmist.edu.in`;
-      await request.post(`${BASE_URL}/api/auth/srmist-register`, {
-        data: { fullName: 'Failure Test', email: testEmail, password: 'Password123!' },
-      });
+      await registerViaApi(request, BASE_URL, { fullName: 'Failure Test', email: testEmail, password: 'Password123!' });
 
       // Simulate delivery failure with header
       const res = await request.post(`${BASE_URL}/api/auth/forgot-password`, {
@@ -184,9 +181,7 @@ test.describe('LEVELNLEARN V2 — FORGOT PASSWORD & RESET PASSWORD MASTER AUDIT'
 
     test('3.1: Token is cryptographically secure and stored only as SHA-256 hash', async ({ request }) => {
       const testEmail = `token_sec_${Date.now()}@srmist.edu.in`;
-      await request.post(`${BASE_URL}/api/auth/srmist-register`, {
-        data: { fullName: 'Crypto Check', email: testEmail, password: 'InitialPass123!' },
-      });
+      await registerViaApi(request, BASE_URL, { fullName: 'Crypto Check', email: testEmail, password: 'InitialPass123!' });
 
       const res = await request.post(`${BASE_URL}/api/auth/forgot-password`, {
         data: { email: testEmail },
@@ -220,9 +215,7 @@ test.describe('LEVELNLEARN V2 — FORGOT PASSWORD & RESET PASSWORD MASTER AUDIT'
 
     test('3.3: Reused token is rejected (Single-Use Token Enforcement)', async ({ request }) => {
       const testEmail = `single_use_${Date.now()}@srmist.edu.in`;
-      await request.post(`${BASE_URL}/api/auth/srmist-register`, {
-        data: { fullName: 'Single Use User', email: testEmail, password: 'OldPassword123!' },
-      });
+      await registerViaApi(request, BASE_URL, { fullName: 'Single Use User', email: testEmail, password: 'OldPassword123!' });
 
       const reqRes = await request.post(`${BASE_URL}/api/auth/forgot-password`, {
         data: { email: testEmail },
@@ -259,9 +252,7 @@ test.describe('LEVELNLEARN V2 — FORGOT PASSWORD & RESET PASSWORD MASTER AUDIT'
       const newPassword = 'NewSecretPassword2026!';
 
       // 1. Register test user
-      await request.post(`${BASE_URL}/api/auth/srmist-register`, {
-        data: { fullName: 'E2E Reset Scholar', email: testEmail, password: oldPassword },
-      });
+      await registerViaApi(request, BASE_URL, { fullName: 'E2E Reset Scholar', email: testEmail, password: oldPassword });
 
       // 2. Request reset link
       const forgotRes = await request.post(`${BASE_URL}/api/auth/forgot-password`, {
@@ -323,9 +314,7 @@ test.describe('LEVELNLEARN V2 — FORGOT PASSWORD & RESET PASSWORD MASTER AUDIT'
       const testEmail = `same_pass_${Date.now()}@srmist.edu.in`;
       const currentPassword = 'CurrentPassword123!';
 
-      await request.post(`${BASE_URL}/api/auth/srmist-register`, {
-        data: { fullName: 'Same Pass Test', email: testEmail, password: currentPassword },
-      });
+      await registerViaApi(request, BASE_URL, { fullName: 'Same Pass Test', email: testEmail, password: currentPassword });
 
       const forgotRes = await request.post(`${BASE_URL}/api/auth/forgot-password`, {
         data: { email: testEmail },
@@ -353,9 +342,7 @@ test.describe('LEVELNLEARN V2 — FORGOT PASSWORD & RESET PASSWORD MASTER AUDIT'
 
     test('5.1: No password hash or salt exposure across all reset endpoints', async ({ request }) => {
       const testEmail = `audit_${Date.now()}@srmist.edu.in`;
-      await request.post(`${BASE_URL}/api/auth/srmist-register`, {
-        data: { fullName: 'Audit Scholar', email: testEmail, password: 'SecurePassword123!' },
-      });
+      await registerViaApi(request, BASE_URL, { fullName: 'Audit Scholar', email: testEmail, password: 'SecurePassword123!' });
 
       // 1. forgot-password endpoint
       const forgotRes = await request.post(`${BASE_URL}/api/auth/forgot-password`, {

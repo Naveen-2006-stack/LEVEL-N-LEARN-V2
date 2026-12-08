@@ -1,3 +1,4 @@
+import { submitRegistration } from './helpers/signup.js';
 import { test, expect } from '@playwright/test';
 
 test.describe('SRMIST Campus Gateway — Complete Existing Account & Lifecycle Suite', () => {
@@ -25,7 +26,7 @@ test.describe('SRMIST Campus Gateway — Complete Existing Account & Lifecycle S
     await page.locator('input[type="password"]').nth(1).fill(testPassword);
 
     // 3. Submit Registration
-    await page.click('button:has-text("Create Campus Account")');
+    await submitRegistration(page);
 
     // 4. Verify Success Banner and Automatic Switch to Sign In Tab
     await expect(page.locator('text=Campus account created')).toBeVisible();
@@ -68,7 +69,7 @@ test.describe('SRMIST Campus Gateway — Complete Existing Account & Lifecycle S
     await page.fill('input[type="email"]', testEmail);
     await page.locator('input[type="password"]').nth(0).fill('SomeOtherPassword@999');
     await page.locator('input[type="password"]').nth(1).fill('SomeOtherPassword@999');
-    await page.click('button:has-text("Create Campus Account")');
+    await submitRegistration(page);
 
     // 12. Must be REJECTED as an existing account
     await expect(page.locator('text=An account with this campus email already exists. Please sign in.')).toBeVisible();
@@ -86,7 +87,7 @@ test.describe('SRMIST Campus Gateway — Complete Existing Account & Lifecycle S
     await page.fill('input[type="email"]', testEmail);
     await page.locator('input[type="password"]').nth(0).fill(testPassword);
     await page.locator('input[type="password"]').nth(1).fill(testPassword);
-    await page.click('button:has-text("Create Campus Account")');
+    await submitRegistration(page);
 
     await expect(page.locator('text=Campus account created')).toBeVisible();
 

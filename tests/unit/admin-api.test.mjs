@@ -69,6 +69,7 @@ tables.users.push(admin, stray, student, legacy);
 tables.feedback.push({ id: crypto.randomUUID(), user_email: 'x@srmist.edu.in', message: 'hi', status: 'unread', created_at: '2026-01-01' });
 
 const handler = (await import('../../src/server.js')).default;
+const signup = (await import('./helpers/signup.mjs')).installSignupDoubles();
 const srv = http.createServer((req, res) => handler(req, res));
 await new Promise((r) => srv.listen(0, r));
 const base = `http://127.0.0.1:${srv.address().port}`;
@@ -135,7 +136,7 @@ try {
     assert.equal(r.status, 403);
   });
   await test('registering a stray admin NetID yields a normal user', async () => {
-    const r = await call('POST', '/api/auth/srmist-register', { body: { fullName: 'Stray', email: 'strayadmin@srmist.edu.in', password: 'whatever123' } });
+    const r = await signup.registerAndVerify((path, body) => call('POST', path, { body }), { fullName: 'Stray', email: 'strayadmin@srmist.edu.in', password: 'whatever123' });
     assert.equal(r.status, 201);
     const created = tables.users.find((u) => u.email === 'strayadmin@srmist.edu.in');
     assert.equal(created.role, 'user');

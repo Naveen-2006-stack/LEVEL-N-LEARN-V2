@@ -39,6 +39,7 @@ const idParam = z.object({ id: str(128).min(1) });
 export const schemas = {
   login: { body: z.object({ email: optStr(254), password: optStr(256) }) },
   register: { body: z.object({ fullName: optStr(120), email: optStr(254), password: optStr(256) }) },
+  verifySignup: { body: z.object({ signupId: optStr(64), email: optStr(254), code: optStr(12) }) },
 
   quizId: { params: idParam },
   listQuizzes: {

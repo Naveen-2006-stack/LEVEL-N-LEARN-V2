@@ -18,9 +18,13 @@ class InMemoryRedisMock extends EventEmitter {
   }
 
   async set(key, value, ...args) {
+    const flags = args.map((a) => String(a).toUpperCase());
+    if (flags.includes('NX') && (await this.exists(key))) return null; // SET ... NX: only if absent
     this.strings.set(key, String(value));
-    if (args.length >= 2 && args[0].toUpperCase() === 'EX') {
-      const ttlSec = parseInt(args[1], 10);
+    this.ttls.delete(key);
+    const ex = flags.indexOf('EX');
+    if (ex !== -1 && args.length > ex + 1) {
+      const ttlSec = parseInt(args[ex + 1], 10);
       if (!isNaN(ttlSec)) {
         this.ttls.set(key, Date.now() + ttlSec * 1000);
       }

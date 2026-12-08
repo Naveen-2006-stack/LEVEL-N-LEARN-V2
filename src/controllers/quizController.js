@@ -1,4 +1,5 @@
 import { quizService } from '../services/quizService.js';
+import { signupVerificationService } from '../services/signupVerificationService.js';
 import { generateAndPersistQuiz } from '../services/llm/llmEngine.js';
 import { generateSingleQuestion } from '../services/llm/questionGenerator.js';
 import { gameEngineService, inMemorySessions } from '../services/gameEngineService.js';
@@ -174,23 +175,44 @@ export const quizController = {
         });
       }
 
-      // Cryptographically hash password
-      const { hash, salt } = hashPassword(password);
+      // The account is created only after the emailed code is entered
+      // (POST /api/auth/verify-signup), so nobody can claim an address they cannot read.
+      const pending = await signupVerificationService.start({ email: cleanEmail, password, fullName: fullName.trim() });
 
-      // Persist user record (handles both new and provisional records, rejects existing registered accounts)
-      const newUser = await quizService.registerUser({
-        fullName: fullName.trim(),
-        email: cleanEmail,
-        passwordHash: hash,
-        salt,
-        role: 'user',
+      return reply.code(202).send({
+        success: true,
+        pendingVerification: true,
+        message: `We sent a 6-digit code to ${cleanEmail}. Enter it to finish creating your account.`,
+        data: {
+          email: cleanEmail,
+          signupId: pending.signupId,
+          expiresInSeconds: pending.expiresInSeconds,
+          ...(pending.devCode ? { devCode: pending.devCode } : {}),
+        },
       });
+    } catch (err) {
+      if (err.statusCode && err.statusCode < 500) {
+        return reply.code(err.statusCode).send({ success: false, error: err.message, ...(err.code ? { code: err.code } : {}) });
+      }
+      return reply.code(err.statusCode || 500).send({
+        success: false,
+        error: 'Registration failed: ' + err.message,
+      });
+    }
+  },
 
-      // New accounts go straight to Supabase Auth (they stay on the legacy hash
-      // if that fails, and move over on their first sign-in).
-      await supabaseAuth.tryMigrateUser(newUser, password, cleanEmail, request.log);
-
-      // Return registration success (Notice: NO AUTH TOKEN returned to enforce clean sign-in verification)
+  /**
+   * POST /api/auth/verify-signup - Finish registration with the emailed code.
+   * Creates the account; still does NOT sign the user in.
+   */
+  async verifySignup(request, reply) {
+    try {
+      const { signupId, email, code } = request.body || {};
+      if (!signupId || !code) {
+        return reply.code(400).send({ success: false, error: 'Enter the 6-digit code from your email.' });
+      }
+      const newUser = await signupVerificationService.verify({ signupId, email, code });
+      const cleanEmail = newUser.email || email;
       return reply.code(201).send({
         success: true,
         message: 'Campus account created successfully! Please sign in with your credentials.',
@@ -198,21 +220,15 @@ export const quizController = {
           id: newUser.id,
           email: cleanEmail,
           fullName: newUser.full_name,
-          netId: cleanEmail.split('@')[0],
+          netId: String(cleanEmail).split('@')[0],
           isVerified: newUser.is_verified,
         },
       });
     } catch (err) {
-      if (err.statusCode === 409) {
-        return reply.code(409).send({
-          success: false,
-          error: err.message,
-        });
+      if (err.statusCode && err.statusCode < 500) {
+        return reply.code(err.statusCode).send({ success: false, error: err.message, ...(err.code ? { code: err.code } : {}) });
       }
-      return reply.code(500).send({
-        success: false,
-        error: 'Registration failed: ' + err.message,
-      });
+      return reply.code(500).send({ success: false, error: 'Registration failed: ' + err.message });
     }
   },
 

@@ -19,12 +19,15 @@ test.describe('PLAYWRIGHT AGENT C — Registration & Database Integrity Suite', 
   const basePassword = 'StrongPassword@2026';
 
   test('C1: Valid registration creates account with HTTP 201 and NO active session token', async ({ request }) => {
-    const res = await request.post('http://localhost:4000/api/auth/srmist-register', {
-      data: {
-        fullName: 'Integrity Scholar',
-        email: baseEmail,
-        password: basePassword,
-      },
+    // The account exists only after the emailed code is confirmed.
+    const start = await request.post('http://localhost:4000/api/auth/srmist-register', {
+      data: { fullName: 'Integrity Scholar', email: baseEmail, password: basePassword },
+    });
+    expect(start.status()).toBe(202);
+    const startBody = await start.json();
+    expect(startBody.data.token).toBeUndefined();
+    const res = await request.post('http://localhost:4000/api/auth/verify-signup', {
+      data: { signupId: startBody.data.signupId, email: baseEmail, code: startBody.data.devCode },
     });
 
     // If backend DB RLS or write succeeds

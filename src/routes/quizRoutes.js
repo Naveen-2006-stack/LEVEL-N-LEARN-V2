@@ -10,6 +10,7 @@ export async function quizRoutes(fastify, opts) {
   // Password-reset/email routes are owned by another workstream: rate limit only.
   fastify.post('/auth/srmist-login', { preHandler: validate(schemas.login), config: auth }, quizController.srmistLogin);
   fastify.post('/auth/srmist-register', { preHandler: validate(schemas.register), config: auth }, quizController.srmistRegister);
+  fastify.post('/auth/verify-signup', { preHandler: validate(schemas.verifySignup), config: auth }, quizController.verifySignup);
   fastify.post('/auth/forgot-password', { config: auth }, quizController.forgotPassword);
   fastify.get('/auth/verify-reset-token', { config: auth }, quizController.verifyResetToken);
   fastify.post('/auth/reset-password', { config: auth }, quizController.resetPassword);

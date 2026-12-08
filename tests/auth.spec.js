@@ -1,3 +1,4 @@
+import { submitRegistration } from './helpers/signup.js';
 import { test, expect } from '@playwright/test';
 
 test.describe('LevelNLearn SRMIST Campus Authentication Suite', () => {
@@ -118,7 +119,7 @@ test.describe('LevelNLearn SRMIST Campus Authentication Suite', () => {
     await page.locator('input[type="password"]').nth(0).fill('strongpassword123');
     await page.locator('input[type="password"]').nth(1).fill('strongpassword123');
 
-    await page.click('button:has-text("Create Campus Account")');
+    await submitRegistration(page);
 
     // Verify success banner appears and tab switches to Sign In (does not auto-redirect to /dashboard)
     await expect(page.locator('text=Campus account created')).toBeVisible();

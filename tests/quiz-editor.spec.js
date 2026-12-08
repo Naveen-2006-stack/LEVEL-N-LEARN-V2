@@ -1,3 +1,4 @@
+import { submitRegistration } from './helpers/signup.js';
 import { test, expect } from '@playwright/test';
 
 test.describe('SRMIST Campus Gateway — Comprehensive Quiz Editing Suite', () => {
@@ -21,7 +22,7 @@ test.describe('SRMIST Campus Gateway — Comprehensive Quiz Editing Suite', () =
     await page.fill('input[type="email"]', testEmail);
     await page.locator('input[type="password"]').nth(0).fill(testPassword);
     await page.locator('input[type="password"]').nth(1).fill(testPassword);
-    await page.click('button:has-text("Create Campus Account")');
+    await submitRegistration(page);
 
     await expect(page.locator('text=Campus account created')).toBeVisible();
     await page.fill('input[type="password"]', testPassword);

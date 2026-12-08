@@ -50,10 +50,14 @@ export function AuthDrawer({ isOpen, onClose, initialTab = 'signin', pendingRoom
   const [errorMessage, setErrorMessage] = useState('');
   const [successMessage, setSuccessMessage] = useState('');
   const [isLoading, setIsLoading] = useState(false);
+  // Sign-up step 2: the 6-digit code emailed to the new address.
+  const [signup, setSignup] = useState(null); // { signupId, email }
+  const [signupCode, setSignupCode] = useState('');
   const bodyRef = useRef(null);
 
   useEffect(() => {
     setActiveTab(initialTab);
+    setSignup(null);
     setErrorMessage('');
     setSuccessMessage('');
     setShowPassword(false);
@@ -165,18 +169,69 @@ export function AuthDrawer({ isOpen, onClose, initialTab = 'signin', pendingRoom
 
     setIsLoading(true);
     try {
-      const { error } = await authService.register(email, password, fullName);
+      const { data, error } = await authService.register(email, password, fullName);
 
       if (error) {
         setErrorMessage(error.message);
+      } else if (data?.pendingVerification) {
+        setSignup({ signupId: data.signupId, email: data.email });
+        setSignupCode('');
+        setSuccessMessage(t('auth.codeSent', { email: data.email }));
       } else {
-        setActiveTab('signin');
-        setPassword('');
-        setConfirmPassword('');
-        setSuccessMessage(t('auth.created'));
+        finishSignup();
       }
     } catch (err) {
       setErrorMessage(err.message || t('auth.registerError'));
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
+  const finishSignup = () => {
+    setSignup(null);
+    setSignupCode('');
+    setActiveTab('signin');
+    setPassword('');
+    setConfirmPassword('');
+    setSuccessMessage(t('auth.created'));
+  };
+
+  const handleVerifySignup = async (e) => {
+    e.preventDefault();
+    if (isLoading || !signup) return;
+    setErrorMessage('');
+    if (!/^\d{6}$/.test(signupCode.trim())) {
+      setErrorMessage(t('auth.codeInvalid'));
+      return;
+    }
+    setIsLoading(true);
+    try {
+      const { error } = await authService.verifySignup(signup.signupId, signup.email, signupCode);
+      if (error) {
+        setSuccessMessage('');
+        setErrorMessage(error.message);
+        if (error.code === 'SIGNUP_EXPIRED' || error.code === 'SIGNUP_LOCKED') setSignup(null);
+      } else {
+        finishSignup();
+      }
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
+  const handleResendCode = async () => {
+    if (isLoading) return;
+    setErrorMessage('');
+    setIsLoading(true);
+    try {
+      const { data, error } = await authService.register(email, password, fullName);
+      if (error) {
+        setErrorMessage(error.message);
+      } else if (data?.pendingVerification) {
+        setSignup({ signupId: data.signupId, email: data.email });
+        setSignupCode('');
+        setSuccessMessage(t('auth.codeSent', { email: data.email }));
+      }
     } finally {
       setIsLoading(false);
     }
@@ -253,7 +308,35 @@ export function AuthDrawer({ isOpen, onClose, initialTab = 'signin', pendingRoom
           </form>
         )}
 
-        {activeTab === 'register' && (
+        {activeTab === 'register' && signup && (
+          <form onSubmit={handleVerifySignup} className="auth-form" id="signup-code-form">
+            <TextInput
+              id="signup-code-input"
+              label={t('auth.codeLabel')}
+              type="text"
+              inputMode="numeric"
+              pattern="[0-9]*"
+              maxLength={6}
+              placeholder="123456"
+              value={signupCode}
+              onChange={(e) => setSignupCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
+              required
+              disabled={isLoading}
+              autoComplete="one-time-code"
+            />
+            <Button type="submit" id="signup-code-submit" block loading={isLoading} disabled={signupCode.length !== 6}>
+              {isLoading ? t('auth.creating') : t('auth.codeConfirm')}
+            </Button>
+            <Button type="button" id="signup-code-resend" variant="secondary" block onClick={handleResendCode} disabled={isLoading}>
+              {t('auth.codeResend')}
+            </Button>
+            <Button type="button" variant="secondary" block onClick={() => { setSignup(null); setSuccessMessage(''); setErrorMessage(''); }} disabled={isLoading}>
+              {t('auth.back')}
+            </Button>
+          </form>
+        )}
+
+        {activeTab === 'register' && !signup && (
           <form onSubmit={handleRegister} className="auth-form">
             <TextInput
               label={t('auth.fullName')}
