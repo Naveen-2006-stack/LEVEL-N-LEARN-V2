@@ -112,7 +112,7 @@ try {
     assert.ok(row(pin).end_time);
     assert.equal(await redis.exists(`room:${pin}:meta`), 0);
     const over = broadcasts.find((b) => b.room === `room:${pin}` && b.event === 'game_over');
-    assert.equal(over?.payload.reason, 'idle_timeout');
+    assert.equal(JSON.parse(over?.payload.p || 'null')?.reason, 'idle_timeout');
     assert.ok(tables.session_results.some((s) => s.session_id === row(pin).id), 'results so far are saved');
   });
 

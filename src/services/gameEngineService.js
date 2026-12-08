@@ -11,6 +11,13 @@ import { swapService, SWAP_MODE } from './swapService.js'; // question-swap
 // Resilient in-memory session registry for zero-downtime offline/test execution
 export const inMemorySessions = new Map();
 
+// Largest number of players one live room accepts (the host is not counted).
+// Sized above the 300-student load test; set ROOM_MAX_PLAYERS to change it.
+export const MAX_PLAYERS_PER_ROOM = (() => {
+  const n = parseInt(process.env.ROOM_MAX_PLAYERS || '', 10);
+  return Number.isFinite(n) && n > 0 ? n : 400;
+})();
+
 /**
  * Per-player join tokens (Module: Guest Identity Security)
  * Issued once at /game/join and required on every subsequent player action
@@ -324,8 +331,14 @@ export const gameEngineService = {
         }
       }
 
-      // 3. Otherwise mint a brand-new, server-generated player identity.
+      // 3. Otherwise mint a brand-new, server-generated player identity,
+      //    unless the room is already full (stops scripted lobby flooding).
       if (!playerId) {
+        if ((await redis.hlen(playersKey)) >= MAX_PLAYERS_PER_ROOM) {
+          const err = new Error(`This quiz room is full (${MAX_PLAYERS_PER_ROOM} players).`);
+          err.code = 'ROOM_FULL';
+          throw err;
+        }
         playerId = crypto.randomUUID();
         await redis.hset(playersKey, playerId, username || `Player_${playerId.slice(0, 4)}`);
         await redis.hsetnx(`room:${roomPin}:scores`, playerId, 0);

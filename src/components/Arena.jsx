@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useRef, useMemo, useCallback } from 'react';
+import { createRoomMessageVerifier } from '../lib/roomMessages.js';
 import { useNavigate } from 'react-router-dom';
 import { useReducedMotion } from 'framer-motion';
 import {
@@ -186,6 +187,7 @@ export function Arena({ roomPin, onStatusChange }) {
   const isHostRef = useRef(false);
   const connectedRef = useRef(false);
   const handlerRef = useRef(null);
+  const verifierRef = useRef(null); // checks signatures on live-room messages
   const leaderboardRef = useRef([]);
   const playerIdRef = useRef(null);
 
@@ -323,7 +325,11 @@ export function Arena({ roomPin, onStatusChange }) {
         nickname: identity?.nickname, avatar: identity?.avatar,
       });
       const data = await res.json().catch(() => null);
-      if (data?.success) { handlerRef.current?.({ event: 'room_state_sync', data: data.data }); return; }
+      if (data?.success) {
+        verifierRef.current?.setJoinInfo(data.data);
+        handlerRef.current?.({ event: 'room_state_sync', data: data.data });
+        return;
+      }
     } catch (e) { /* retry below */ }
     if (attempt < 3) setTimeout(() => resyncState(attempt + 1), 1000 * (attempt + 1));
   };
@@ -433,6 +439,8 @@ export function Arena({ roomPin, onStatusChange }) {
     let cancelled = false;
     let retryTimer = null;
     let channel = null;
+    const verifier = createRoomMessageVerifier(roomPin);
+    verifierRef.current = verifier;
 
     const teardown = () => {
       if (channel) { supabase.removeChannel(channel); channel = null; channelRef.current = null; }
@@ -484,6 +492,7 @@ export function Arena({ roomPin, onStatusChange }) {
         try { data = await res.json(); } catch (e) { /* non-JSON error body */ }
         if (cancelled) return;
         if (data?.success) {
+          verifier.setJoinInfo(data.data);
           setRetryInfo(null);
           setErrorMsg('');
           setConnectionState('CONNECTED');
@@ -506,7 +515,8 @@ export function Arena({ roomPin, onStatusChange }) {
       teardown();
       channel = supabase.channel(`room:${roomPin}`);
       channelRef.current = channel;
-      channel.on('broadcast', { event: '*' }, (payload) => handlerRef.current?.(payload));
+      // Only server-signed messages reach the handler (players cannot fake events).
+      channel.on('broadcast', { event: '*' }, (message) => verifier.handle(message, (msg) => handlerRef.current?.(msg)));
       channel.subscribe((status) => {
         if (cancelled || channelRef.current !== channel) return;
         if (status === 'SUBSCRIBED') join(attempt);

@@ -1,4 +1,5 @@
 import { gameEngineService } from '../services/gameEngineService.js';
+import { broadcastPublicKey } from '../utils/broadcastSigning.js';
 import { verifyAuthToken } from '../utils/cryptoUtils.js';
 import { lobbyIdentityService } from '../services/lobbyIdentityService.js'; // lobby-identity
 import { swapService } from '../services/swapService.js'; // question-swap
@@ -65,11 +66,16 @@ export const gameController = {
           activePlayers: result.players,
           profiles: result.profiles, // lobby-identity
           teamCount: result.teamCount,
-          gameState: result.gameState
+          gameState: result.gameState,
+          // Room messages are signed; the browser drops anything that fails this key
+          // or was sent before it joined (replays).
+          broadcastKey: broadcastPublicKey(),
+          serverTime: Date.now(),
         }
       });
     } catch (err) {
       if (err.statusCode === 400) return reply.code(400).send({ error: err.message }); // lobby-identity
+      if (err.code === 'ROOM_FULL') return reply.code(409).send({ error: err.message, code: 'ROOM_FULL' });
       if (err.message?.includes('does not exist') || err.message?.includes('expired')) {
         return reply.code(404).send({ error: err.message });
       }
